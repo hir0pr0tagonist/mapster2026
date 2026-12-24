@@ -32,9 +32,11 @@ export STACKIT_PG_RAM=4
 export STACKIT_PG_STORAGE_SIZE=20
 
 # Access control
-# NOTE: PostgresFlex instance create requires ACLs. For “internal only”, you should
-# provide the CIDR(s) that represent your cluster egress / NAT / VPC ranges.
-export STACKIT_PG_ACL_CIDRS="<CIDR1>,<CIDR2>"  # comma-separated, e.g. "203.0.113.10/32"
+# NOTE: PostgresFlex instance create requires ACLs.
+# If you don't set STACKIT_PG_ACL_CIDRS, the script currently defaults to 0.0.0.0/0
+# (convenient for dev, NOT recommended for production).
+# For “internal only”, provide the CIDR(s) that represent your cluster egress / NAT / VPC ranges.
+# export STACKIT_PG_ACL_CIDRS="<CIDR1>,<CIDR2>"  # comma-separated, e.g. "203.0.113.10/32"
 
 # DB user
 export MAPSTER_DB_USER="mapster"
@@ -48,13 +50,25 @@ export REGISTRY_SERVER="registry.onstackit.cloud"
 export REGISTRY_USERNAME="YOUR_USER"
 export REGISTRY_PASSWORD="YOUR_PASSWORD"
 
+# Optional: also build+push the images before deploying (requires docker).
+# Note: the scripts can use the credentials to login and push images, but they
+# cannot currently create the Container Registry project or robot creds for you.
+export STACKIT_BUILD_AND_PUSH_IMAGES=true
+
 # Optional: have up.sh create the object storage secret if missing
-export AWS_ACCESS_KEY_ID="YOUR_ACCESS_KEY"
-export AWS_SECRET_ACCESS_KEY="YOUR_SECRET_KEY"
-export AWS_DEFAULT_REGION="us-east-1"
-export S3_ENDPOINT="https://YOUR_S3_ENDPOINT"
-export S3_BUCKET="YOUR_BUCKET"
-export S3_KEY="path/to/gadm_410-levels.gpkg"
+# By default, up.sh will:
+# - enable Object Storage
+# - create a NEW bucket + credentials group + credentials (clean-slate; no reuse)
+# - upload your local GPKG to the bucket
+# - create the Kubernetes secret (object-storage-secret)
+#
+# Required input for the upload is only the local file path:
+export GPKG_LOCAL_PATH="$PWD/postgis/geodata/gadm_410-levels.gpkg"
+#
+# Optional overrides:
+# export STACKIT_OBJECT_STORAGE_BUCKET_NAME="my-unique-bucket"
+# export STACKIT_OBJECT_STORAGE_CREDENTIALS_GROUP_NAME="my-unique-creds-group"
+# export S3_KEY="gadm_410-levels.gpkg"  # object key/path in the bucket
 ```
 
 Tip: to find the exact region string, run:
@@ -164,7 +178,7 @@ Or run the cluster teardown directly:
 
 ## Preflight
 
-To get as close as possible to a “dry run” (auth + machine-type discovery + kubectl connectivity):
+To get as close as possible to a “dry run” (auth + SKE enablement check + machine-type discovery + kubectl connectivity):
 
 ```sh
 ./scripts/stackit/preflight.sh
@@ -172,8 +186,13 @@ To get as close as possible to a “dry run” (auth + machine-type discovery + 
 
 This will:
 
-- Delete the Kubernetes namespace (default: `mapster`).
-- Delete the PostgresFlex instance created by `up.sh`.
+- Verify you are authenticated with the STACKIT CLI.
+- Attempt `stackit ske enable` and fail fast with a permissions/identity hint if it returns 403/unauthorized.
+- Verify SKE is reachable (`ske describe`).
+- List machine types within the configured node cap (`STACKIT_SKE_MAX_CPU` / `STACKIT_SKE_MAX_RAM_GB`).
+- Optionally check whether `kubectl` is connected to a cluster.
+
+It does not create or delete any cloud resources.
 
 ## State file
 
@@ -182,3 +201,5 @@ Scripts write state to:
 - `scripts/stackit/state.json`
 
 It stores instance/user IDs and the resolved endpoint (when available).
+
+Important: it can also store secrets (DB password, Object Storage access keys). Keep it out of git and restrict its permissions.

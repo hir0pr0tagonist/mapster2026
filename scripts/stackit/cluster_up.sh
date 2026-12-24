@@ -3,6 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
+# shellcheck disable=SC1091
 source "$SCRIPT_DIR/lib.sh"
 
 require_cmd stackit
@@ -24,7 +25,16 @@ STACKIT_SKE_AVAILABILITY_ZONES="${STACKIT_SKE_AVAILABILITY_ZONES:-}"
 STACKIT_SKE_K8S_VERSION="${STACKIT_SKE_K8S_VERSION:-}"
 
 # Kubeconfig settings
-STACKIT_SKE_KUBECONFIG_PATH="${STACKIT_SKE_KUBECONFIG_PATH:-$SCRIPT_DIR/kubeconfig.${STACKIT_SKE_CLUSTER_NAME}}"
+# Default to login kubeconfig (exec plugin) because it yields proper RBAC permissions.
+# Opt out by setting STACKIT_SKE_KUBECONFIG_LOGIN=false.
+STACKIT_SKE_KUBECONFIG_LOGIN="${STACKIT_SKE_KUBECONFIG_LOGIN:-true}"
+
+default_kubeconfig_suffix=""
+if [[ "$STACKIT_SKE_KUBECONFIG_LOGIN" == "true" ]]; then
+    default_kubeconfig_suffix=".login"
+fi
+
+STACKIT_SKE_KUBECONFIG_PATH="${STACKIT_SKE_KUBECONFIG_PATH:-$SCRIPT_DIR/kubeconfig.${STACKIT_SKE_CLUSTER_NAME}${default_kubeconfig_suffix}}"
 STACKIT_SKE_KUBECONFIG_EXPIRATION="${STACKIT_SKE_KUBECONFIG_EXPIRATION:-30d}"
 
 echo "Ensuring SKE is enabled for the project (best effort)..." >&2
@@ -134,9 +144,14 @@ def patch_k8s_version(obj):
     return changed
 
 def find_node_pools(obj):
+    # CLI payload schema has changed over time. Support both:
+    # - { "nodePools": [ {"machineType": ... } ] }
+    # - { "nodepools": [ {"machine": {"type": ...}, "minimum": .., "maximum": ..} ] }
     for d in iter_dicts(obj):
         if 'nodePools' in d and isinstance(d['nodePools'], list) and d['nodePools']:
             return d['nodePools']
+        if 'nodepools' in d and isinstance(d['nodepools'], list) and d['nodepools']:
+            return d['nodepools']
     return None
 
 node_pools = find_node_pools(payload)
@@ -145,21 +160,44 @@ if not node_pools:
 
 patched_any = False
 for np in node_pools:
-    if isinstance(np, dict) and 'machineType' in np:
+    if not isinstance(np, dict):
+        continue
+
+    # Old schema
+    if 'machineType' in np and isinstance(np.get('machineType'), str):
         np['machineType'] = chosen_machine
         patched_any = True
-    # Common autoscaling size keys
-    for min_key in ('minSize', 'minimum', 'min', 'min_count'):
-        if min_key in np and isinstance(np[min_key], int):
-            np[min_key] = node_count
-    for max_key in ('maxSize', 'maximum', 'max', 'max_count'):
-        if max_key in np and isinstance(np[max_key], int):
-            np[max_key] = node_count
-    for size_key in ('size', 'count', 'replicas'):
-        if size_key in np and isinstance(np[size_key], int):
-            np[size_key] = node_count
+    if 'machine_type' in np and isinstance(np.get('machine_type'), str):
+        np['machine_type'] = chosen_machine
+        patched_any = True
+
+    # Current schema: {"machine": {"type": "g1.3", ...}, "minimum": 1, "maximum": 3}
+    machine = np.get('machine')
+    if isinstance(machine, dict) and isinstance(machine.get('type'), str):
+        machine['type'] = chosen_machine
+        patched_any = True
+
+    # Availability zones: optionally override.
     if zones and 'availabilityZones' in np and isinstance(np['availabilityZones'], list):
         np['availabilityZones'] = zones
+
+    # If the payload specifies multiple availability zones, SKE expects the pool's maximum
+    # node count to be >= number of zones.
+    required_count = node_count
+    azs = np.get('availabilityZones')
+    if isinstance(azs, list) and len(azs) > required_count:
+        required_count = len(azs)
+
+    # Size / scaling keys (handle both current and older schemas)
+    for min_key in ('minSize', 'minimum', 'min', 'min_count'):
+        if min_key in np and isinstance(np[min_key], int):
+            np[min_key] = required_count
+    for max_key in ('maxSize', 'maximum', 'max', 'max_count'):
+        if max_key in np and isinstance(np[max_key], int):
+            np[max_key] = required_count
+    for size_key in ('size', 'count', 'replicas'):
+        if size_key in np and isinstance(np[size_key], int):
+            np[size_key] = required_count
 
 if not patched_any:
     raise SystemExit("Could not patch node pool machineType in payload; set STACKIT_SKE_MACHINE_TYPE explicitly.")
@@ -175,6 +213,8 @@ PY
 
     )
 
+    echo "Selected machine type: $chosen_machine" >&2
+
   echo "Creating cluster from payload file: $tmp_payload" >&2
   stackit_cmd ske cluster create "$STACKIT_SKE_CLUSTER_NAME" --payload "@$tmp_payload" --async
 
@@ -183,7 +223,47 @@ PY
 fi
 
 echo "Creating/updating kubeconfig at: $STACKIT_SKE_KUBECONFIG_PATH" >&2
-stackit_cmd ske kubeconfig create "$STACKIT_SKE_CLUSTER_NAME" --filepath "$STACKIT_SKE_KUBECONFIG_PATH" --expiration "$STACKIT_SKE_KUBECONFIG_EXPIRATION"
+
+# The cluster is created asynchronously and the control plane can take a while to expose
+# an API server address. The kubeconfig command fails transiently with:
+#   500 ... "no address for kube-apiserver found"
+# So we retry for a bounded period.
+STACKIT_SKE_KUBECONFIG_TIMEOUT_SECONDS="${STACKIT_SKE_KUBECONFIG_TIMEOUT_SECONDS:-1800}"
+STACKIT_SKE_KUBECONFIG_RETRY_SECONDS="${STACKIT_SKE_KUBECONFIG_RETRY_SECONDS:-20}"
+
+elapsed=0
+while true; do
+    set +e
+    if [[ "$STACKIT_SKE_KUBECONFIG_LOGIN" == "true" ]]; then
+        out=$(stackit_cmd ske kubeconfig create "$STACKIT_SKE_CLUSTER_NAME" --login --filepath "$STACKIT_SKE_KUBECONFIG_PATH" --overwrite 2>&1)
+    else
+        out=$(stackit_cmd ske kubeconfig create "$STACKIT_SKE_CLUSTER_NAME" --filepath "$STACKIT_SKE_KUBECONFIG_PATH" --expiration "$STACKIT_SKE_KUBECONFIG_EXPIRATION" --overwrite 2>&1)
+    fi
+    rc=$?
+    set -e
+
+    if [[ "$rc" -eq 0 ]]; then
+        break
+    fi
+
+    # Known transient failure modes while the control plane is still coming up.
+    # - 500 ... "no address for kube-apiserver found"
+    # - 404 Not Found ... missing garden/<cluster>.ca-cluster configmap
+    if echo "$out" | grep -Eqi "no address for kube-apiserver found|404 Not Found|not found: configmap"; then
+        if (( elapsed >= STACKIT_SKE_KUBECONFIG_TIMEOUT_SECONDS )); then
+            echo "$out" >&2
+            echo "Timed out waiting for kube-apiserver address (waited ${elapsed}s)." >&2
+            exit 1
+        fi
+        echo "Cluster not ready yet (kubeconfig unavailable). Retrying in ${STACKIT_SKE_KUBECONFIG_RETRY_SECONDS}s..." >&2
+        sleep "$STACKIT_SKE_KUBECONFIG_RETRY_SECONDS"
+        elapsed=$(( elapsed + STACKIT_SKE_KUBECONFIG_RETRY_SECONDS ))
+        continue
+    fi
+
+    echo "$out" >&2
+    exit 1
+done
 
 export STACKIT_SKE_KUBECONFIG_PATH
 echo "OK: SKE cluster '$STACKIT_SKE_CLUSTER_NAME' kubeconfig ready." >&2

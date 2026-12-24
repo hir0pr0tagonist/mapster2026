@@ -19,28 +19,102 @@ require_env() {
   fi
 }
 
+now_utc_compact() {
+  date -u +%Y%m%d%H%M%S
+}
+
+rand_hex() {
+  python3 - <<'PY'
+import secrets
+print(secrets.token_hex(4))
+PY
+}
+
+ensure_python_module() {
+  local module="$1"
+  python_with_module "$module" >/dev/null
+}
+
+python_with_module() {
+  # Print a python executable path that can import the given module.
+  # Prefers system python3, but falls back to a local venv to avoid PEP 668 issues.
+  local module="$1"
+  if python3 - <<PY >/dev/null 2>&1
+import ${module}
+PY
+  then
+    echo "python3"
+    return 0
+  fi
+
+  local venv_dir="$SCRIPT_DIR/.venv-${module}"
+  local venv_py="$venv_dir/bin/python"
+  local venv_pip="$venv_dir/bin/pip"
+
+  if [[ ! -x "$venv_py" ]]; then
+    echo "Creating venv for Python module '${module}' at: $venv_dir" >&2
+    python3 -m venv "$venv_dir"
+  fi
+
+  echo "Installing Python module '${module}' into venv..." >&2
+  "$venv_pip" install -q "${module}"
+
+  if ! "$venv_py" - <<PY >/dev/null 2>&1
+import ${module}
+PY
+  then
+    echo "ERROR: Failed to import Python module '${module}' even after venv install." >&2
+    exit 2
+  fi
+
+  echo "$venv_py"
+}
+
 stackit_base_args() {
   # NOTE: kept for backward compatibility; returns JSON output args.
   stackit_base_args_json
 }
 
+stackit_base_args_common_array() {
+  # Populates an argv array with the common STACKIT CLI args.
+  # Usage: stackit_base_args_common_array out_array_name
+  # shellcheck disable=SC2034  # nameref is used via side-effects (populating caller's array)
+  local -n out="$1"
+  # shellcheck disable=SC2034  # assigned for side-effects into caller via nameref
+  out=(
+    --project-id "${STACKIT_PROJECT_ID}"
+    --verbosity info
+    --assume-yes
+    --region "${STACKIT_REGION}"
+  )
+}
+
 stackit_base_args_common() {
   # project-id is mandatory for almost everything
-  echo --project-id "${STACKIT_PROJECT_ID}" --verbosity info --assume-yes --region "${STACKIT_REGION}"
+  local -a args
+  stackit_base_args_common_array args
+  printf '%s ' "${args[@]}"
+  printf '\n'
 }
 
 stackit_base_args_json() {
-  echo $(stackit_base_args_common) --output-format json
+  local -a args
+  stackit_base_args_common_array args
+  printf '%s ' "${args[@]}"
+  printf '%s\n' --output-format json
 }
 
 stackit_json() {
-  # Intentionally unquoted: we want the base args to expand to multiple argv tokens.
-  stackit $(stackit_base_args_json) "$@"
+  local -a args
+  stackit_base_args_common_array args
+  stackit "${args[@]}" --output-format json "$@"
 }
 
 stackit_cmd() {
   # Like stackit_json, but doesn't force output format (needed for kubeconfig writing).
-  stackit $(stackit_base_args_common) "$@"
+  local -a args
+  stackit_base_args_common_array args
+  stackit "${args[@]}" "$@"
 }
 
 state_init() {

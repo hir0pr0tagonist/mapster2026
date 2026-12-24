@@ -20,10 +20,17 @@ spec:
       containers:
         - name: api
           image: mapster-cloud-api:latest
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Always
           ports:
             - containerPort: 8080
               name: http
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
           env:
             - name: SPRING_DATASOURCE_URL
               value: jdbc:postgresql://postgis:5432/mapster

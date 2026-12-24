@@ -3,6 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
+# shellcheck disable=SC1091
 source "$SCRIPT_DIR/lib.sh"
 
 require_cmd stackit
@@ -24,13 +25,29 @@ if [[ "$rc" -ne 0 ]]; then
   exit 2
 fi
 
-echo "[2/4] Checking SKE is enabled / reachable..." >&2
+echo "[2/4] Ensuring SKE is enabled / reachable..." >&2
+set +e
+enable_out=$(stackit_cmd ske enable 2>&1)
+rc=$?
+set -e
+if [[ "$rc" -ne 0 ]]; then
+  echo "$enable_out" >&2
+  echo "ERROR: Failed to enable SKE for this project." >&2
+  if echo "$enable_out" | grep -Eqi "\b403\b|unauthori[sz]ed|forbidden|permission"; then
+    echo "This is almost always a permissions or identity issue:" >&2
+    echo "- Confirm you are logged into the intended STACKIT identity (profile/token/service account)." >&2
+    echo "- Confirm that identity has sufficient project permissions (e.g., Editor role) to enable SKE." >&2
+  fi
+  exit 2
+fi
+
 set +e
 stackit_cmd ske describe >/dev/null 2>&1
 rc=$?
 set -e
 if [[ "$rc" -ne 0 ]]; then
-  echo "SKE not enabled or not reachable. You can enable with: stackit ske enable" >&2
+  echo "ERROR: SKE enable succeeded, but SKE is still not reachable via CLI (ske describe failed)." >&2
+  exit 2
 fi
 
 echo "[3/4] Listing machine types within cap (${STACKIT_SKE_MAX_CPU} vCPU / ${STACKIT_SKE_MAX_RAM_GB}GB)..." >&2

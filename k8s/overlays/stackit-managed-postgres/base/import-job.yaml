@@ -13,8 +13,15 @@ spec:
       restartPolicy: Never
       initContainers:
         - name: wait-for-db
-          image: postgis/postgis:latest
-          imagePullPolicy: IfNotPresent
+          image: postgis/postgis:16-3.4
+          imagePullPolicy: Always
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
           envFrom:
             - secretRef:
                 name: db-secret
@@ -22,7 +29,7 @@ spec:
             - sh
             - -c
             - |
-              set -euo pipefail
+              set -eu
               until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE"; do
                 echo "waiting for postgres...";
                 sleep 2;
@@ -30,7 +37,14 @@ spec:
       containers:
         - name: import
           image: mapster-cloud-import:latest
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Always
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2000m"
+              memory: "2Gi"
           command:
             - bash
             - -lc

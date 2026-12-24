@@ -20,7 +20,7 @@ spec:
             - sh
             - -c
             - |
-              set -euo pipefail
+              set -eu
               mkdir -p /gpkg
               echo "Downloading s3://${S3_BUCKET}/${S3_KEY} from ${S3_ENDPOINT}" >&2
               aws --endpoint-url "${S3_ENDPOINT}" s3 cp "s3://${S3_BUCKET}/${S3_KEY}" /gpkg/gadm_410-levels.gpkg

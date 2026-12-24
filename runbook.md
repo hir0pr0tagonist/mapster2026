@@ -60,12 +60,12 @@ Only do this if you truly want to wipe it:
 
 ## B) Rebuild from scratch
 
-### B1) Create infra (Portal/Terraform/STACKIT CLI)
+## B1) Create infra (Portal/Terraform/STACKIT CLI)
 You need three things:
 
 1) **Kubernetes cluster** + download kubeconfig to `mapster.yml`  
 2) **Container Registry project** + robot creds (username like `robot$...`, password/token)  
-3) **Object Storage bucket** + S3 access key/secret + endpoint URL
+3) **Object Storage** enabled for the project (bucket + access keys are handled by the scripts below)
 
 Quick sanity checks once kubeconfig exists:
 ```sh
@@ -92,12 +92,26 @@ export VERSION_IMPORT='0.1.0'
 export DOMAIN='mapster.info'
 ```
 
-### C3) Object Storage values (match your STACKIT bucket)
+### C3) Object Storage values
+
+Recommended: let the STACKIT scripts provision a clean-slate bucket + credentials and upload the GPKG.
+
+Provide only the local GPKG path:
+```sh
+export GPKG_LOCAL_PATH='/path/to/gadm_410-levels.gpkg'
+```
+
+Optional overrides (rarely needed):
+```sh
+export S3_KEY='gadm_410-levels.gpkg'  # object key/path in the bucket
+```
+
+Fallback (manual Object Storage): only use if you explicitly disabled provisioning in the scripts.
 ```sh
 export S3_ENDPOINT='https://object.storage.eu01.onstackit.cloud'
-export S3_BUCKET='bucketmapster'
+export S3_BUCKET='your-bucket'
 export S3_KEY='gadm_410-levels.gpkg'
-export AWS_DEFAULT_REGION='us-east-1'
+export AWS_DEFAULT_REGION='eu01'
 export AWS_ACCESS_KEY_ID='...'
 export AWS_SECRET_ACCESS_KEY='...'
 ```
@@ -155,6 +169,9 @@ matches the LB IP.
 
 ## F) Upload the GPKG to Object Storage
 
+If you use the STACKIT scripts, the upload is done automatically.
+
+Manual fallback (if you manage Object Storage yourself):
 ```sh
 aws --endpoint-url "$S3_ENDPOINT" s3 cp "/path/to/gadm_410-levels.gpkg" "s3://$S3_BUCKET/$S3_KEY"
 aws --endpoint-url "$S3_ENDPOINT" s3 ls "s3://$S3_BUCKET/" | head
@@ -175,6 +192,10 @@ kubectl --kubeconfig mapster.yml -n mapster create secret docker-registry regcre
 ```
 
 ### G2) Create object storage secret (used by initContainer)
+
+If you use `./scripts/stackit/up.sh`, this secret is created automatically.
+
+Manual fallback:
 ```sh
 kubectl --kubeconfig mapster.yml -n mapster create secret generic object-storage-secret \
   --from-literal=AWS_ACCESS_KEY_ID="$AWS_ACCESS_KEY_ID" \
