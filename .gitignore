@@ -16,6 +16,7 @@ mapster.yml
 scripts/stackit/state.json
 scripts/stackit/kubeconfig.*
 scripts/stackit/.ske-payload.*.json
+scripts/stackit/.tmp-*
 
 # Service-account key material (keep out of git)
 **/service_account_key.json
