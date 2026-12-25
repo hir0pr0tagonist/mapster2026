@@ -5,7 +5,7 @@
 
 set -e
 
-cd /home/vman/Development/mapster/mapster-cloud
+cd "$(dirname "$0")"
 
 echo "⚡ Generating mock metrics directly (FAST method)..."
 echo ""
