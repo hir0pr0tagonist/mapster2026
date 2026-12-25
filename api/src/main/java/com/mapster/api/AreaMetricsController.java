@@ -24,6 +24,21 @@ import java.util.concurrent.TimeUnit;
 public class AreaMetricsController {
     private static final Logger logger = LoggerFactory.getLogger(AreaMetricsController.class);
 
+    // Fixed EUR edges (about the deciles of 30-day area averages) keep bands independent of the viewport.
+    private static final String BAND_CASE =
+        "CASE " +
+        "WHEN e.avg_value IS NULL THEN NULL " +
+        "WHEN e.avg_value <= 215 THEN 1 " +
+        "WHEN e.avg_value <= 225 THEN 2 " +
+        "WHEN e.avg_value <= 235 THEN 3 " +
+        "WHEN e.avg_value <= 240 THEN 4 " +
+        "WHEN e.avg_value <= 250 THEN 5 " +
+        "WHEN e.avg_value <= 260 THEN 6 " +
+        "WHEN e.avg_value <= 265 THEN 7 " +
+        "WHEN e.avg_value <= 275 THEN 8 " +
+        "WHEN e.avg_value <= 290 THEN 9 " +
+        "ELSE 10 END";
+
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
@@ -97,7 +112,7 @@ public class AreaMetricsController {
         LocalDate effectiveFrom = from != null ? from : effectiveTo.minusDays(30);
 
         String etag = String.format(
-            "W/\"minLon=%.5f&minLat=%.5f&maxLon=%.5f&maxLat=%.5f&depth=%s&metric=%s&from=%s&to=%s&s=%s&g=%s\"",
+            "W/\"minLon=%.5f&minLat=%.5f&maxLon=%.5f&maxLat=%.5f&depth=%s&metric=%s&from=%s&to=%s&s=%s&g=%s&bands=fixed\"",
             minLon, minLat, maxLon, maxLat,
             effectiveDepth == null ? "null" : effectiveDepth,
             metricId,
@@ -166,15 +181,6 @@ public class AreaMetricsController {
         sql.append("    END AS avg_value ");
         sql.append("  FROM areas a ");
         sql.append("  LEFT JOIN agg ON agg.area_key = a.area_key ");
-        sql.append(") , ");
-
-        sql.append("global AS ( ");
-        sql.append("  SELECT ");
-        sql.append("    CASE ");
-        sql.append("      WHEN SUM(count_value) = 0 THEN NULL ");
-        sql.append("      ELSE (SUM(COALESCE(sum_value, 0)) / SUM(count_value)) ");
-        sql.append("    END AS global_avg ");
-        sql.append("  FROM enriched ");
         sql.append(") ");
 
         sql.append("SELECT jsonb_build_object( ");
@@ -194,31 +200,12 @@ public class AreaMetricsController {
         sql.append("        'min', e.min_value, ");
         sql.append("        'max', e.max_value, ");
         sql.append("        'avg', e.avg_value, ");
-        sql.append("        'global_avg', global.global_avg, ");
-        sql.append("        'ratio_to_avg', CASE WHEN e.avg_value IS NULL OR global.global_avg IS NULL OR global.global_avg = 0 THEN NULL ELSE (e.avg_value / global.global_avg) END, ");
-        sql.append("        'band', CASE ");
-        sql.append("          WHEN e.avg_value IS NULL OR global.global_avg IS NULL OR global.global_avg = 0 THEN NULL ");
-        sql.append("          WHEN e.avg_value <= global.global_avg THEN CASE ");
-        sql.append("            WHEN (e.avg_value / global.global_avg) <= 0.50 THEN 1 ");
-        sql.append("            WHEN (e.avg_value / global.global_avg) <= 0.75 THEN 2 ");
-        sql.append("            WHEN (e.avg_value / global.global_avg) <= 0.90 THEN 3 ");
-        sql.append("            WHEN (e.avg_value / global.global_avg) <= 0.97 THEN 4 ");
-        sql.append("            ELSE 5 ");
-        sql.append("          END ");
-        sql.append("          ELSE CASE ");
-        sql.append("            WHEN (e.avg_value / global.global_avg) >= 2.00 THEN 10 ");
-        sql.append("            WHEN (e.avg_value / global.global_avg) >= 1.50 THEN 9 ");
-        sql.append("            WHEN (e.avg_value / global.global_avg) >= 1.25 THEN 8 ");
-        sql.append("            WHEN (e.avg_value / global.global_avg) >= 1.10 THEN 7 ");
-        sql.append("            ELSE 6 ");
-        sql.append("          END ");
-        sql.append("        END ");
+        sql.append("        'band', ").append(BAND_CASE);
         sql.append("      ) ");
         sql.append("    ) ");
         sql.append("  ), '[]'::jsonb) ");
         sql.append(") ");
         sql.append("FROM enriched e ");
-        sql.append("CROSS JOIN global ");
 
         try {
             logger.info("[DEBUG] area-metrics bbox=({},{})->({},{}), depth={}, metricId={}, from={}, to={}",
@@ -270,7 +257,7 @@ public class AreaMetricsController {
         LocalDate effectiveFrom = from != null ? from : effectiveTo.minusDays(30);
 
         String etag = String.format(
-            "W/\"minLon=%.5f&minLat=%.5f&maxLon=%.5f&maxLat=%.5f&depth=%s&metric=%s&from=%s&to=%s\"",
+            "W/\"minLon=%.5f&minLat=%.5f&maxLon=%.5f&maxLat=%.5f&depth=%s&metric=%s&from=%s&to=%s&bands=fixed\"",
             minLon, minLat, maxLon, maxLat,
             effectiveDepth == null ? "null" : effectiveDepth,
             metricId,
@@ -337,15 +324,6 @@ public class AreaMetricsController {
         sql.append("    END AS avg_value ");
         sql.append("  FROM areas a ");
         sql.append("  LEFT JOIN agg ON agg.area_key = a.area_key ");
-        sql.append(") , ");
-
-        sql.append("global AS ( ");
-        sql.append("  SELECT ");
-        sql.append("    CASE ");
-        sql.append("      WHEN SUM(count_value) = 0 THEN NULL ");
-        sql.append("      ELSE (SUM(COALESCE(sum_value, 0)) / SUM(count_value)) ");
-        sql.append("    END AS global_avg ");
-        sql.append("  FROM enriched ");
         sql.append(") ");
 
         sql.append("SELECT jsonb_build_object( ");
@@ -355,7 +333,6 @@ public class AreaMetricsController {
         params.add(effectiveFrom);
         sql.append("  'to', ?, ");
         params.add(effectiveTo);
-        sql.append("  'global_avg', MAX(global.global_avg), ");
         sql.append("  'items', COALESCE(jsonb_agg( ");
         sql.append("    jsonb_build_object( ");
         sql.append("      'area_key', e.area_key, ");
@@ -364,35 +341,17 @@ public class AreaMetricsController {
         sql.append("      'min', e.min_value, ");
         sql.append("      'max', e.max_value, ");
         sql.append("      'avg', e.avg_value, ");
-        sql.append("      'ratio_to_avg', CASE WHEN e.avg_value IS NULL OR global.global_avg IS NULL OR global.global_avg = 0 THEN NULL ELSE (e.avg_value / global.global_avg) END, ");
-        sql.append("      'band', CASE ");
-        sql.append("        WHEN e.avg_value IS NULL OR global.global_avg IS NULL OR global.global_avg = 0 THEN NULL ");
-        sql.append("        WHEN e.avg_value <= global.global_avg THEN CASE ");
-        sql.append("          WHEN (e.avg_value / global.global_avg) <= 0.50 THEN 1 ");
-        sql.append("          WHEN (e.avg_value / global.global_avg) <= 0.75 THEN 2 ");
-        sql.append("          WHEN (e.avg_value / global.global_avg) <= 0.90 THEN 3 ");
-        sql.append("          WHEN (e.avg_value / global.global_avg) <= 0.97 THEN 4 ");
-        sql.append("          ELSE 5 ");
-        sql.append("        END ");
-        sql.append("        ELSE CASE ");
-        sql.append("          WHEN (e.avg_value / global.global_avg) >= 2.00 THEN 10 ");
-        sql.append("          WHEN (e.avg_value / global.global_avg) >= 1.50 THEN 9 ");
-        sql.append("          WHEN (e.avg_value / global.global_avg) >= 1.25 THEN 8 ");
-        sql.append("          WHEN (e.avg_value / global.global_avg) >= 1.10 THEN 7 ");
-        sql.append("          ELSE 6 ");
-        sql.append("        END ");
-        sql.append("      END ");
+        sql.append("      'band', ").append(BAND_CASE);
         sql.append("    ) ");
         sql.append("  ), '[]'::jsonb) ");
         sql.append(") ");
         sql.append("FROM enriched e ");
-        sql.append("CROSS JOIN global ");
 
         try {
             logger.info("[DEBUG] area-metrics-values bbox=({},{})->({},{}), depth={}, metricId={}, from={}, to={}",
                 minLon, minLat, maxLon, maxLat, effectiveDepth, metricId, effectiveFrom, effectiveTo);
 
-            final String empty = "{\"metric_id\":\"" + metricId + "\",\"from\":\"" + effectiveFrom + "\",\"to\":\"" + effectiveTo + "\",\"global_avg\":null,\"items\":[]}";
+            final String empty = "{\"metric_id\":\"" + metricId + "\",\"from\":\"" + effectiveFrom + "\",\"to\":\"" + effectiveTo + "\",\"items\":[]}";
             String sqlString = Objects.requireNonNull(sql.toString());
             String result = Objects.requireNonNullElse(
                 jdbcTemplate.queryForObject(sqlString, String.class, params.toArray()),
@@ -407,7 +366,7 @@ public class AreaMetricsController {
             logger.error("[ERROR] Exception in area-metrics-values SQL: {}", e.getMessage(), e);
             return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body("{\"metric_id\":\"" + metricId + "\",\"from\":\"" + effectiveFrom + "\",\"to\":\"" + effectiveTo + "\",\"global_avg\":null,\"items\":[]}");
+                .body("{\"metric_id\":\"" + metricId + "\",\"from\":\"" + effectiveFrom + "\",\"to\":\"" + effectiveTo + "\",\"items\":[]}");
         }
     }
 }

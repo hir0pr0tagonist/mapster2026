@@ -24,6 +24,8 @@
     #legend .subtitle { color: #333; margin-bottom: 8px; }
     #legend .row { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
     #legend .swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.2); }
+    /* Mimics the map's 38% fill opacity over the basemap land colour. */
+    #legend .swatch { box-shadow: inset 0 0 0 14px rgba(242, 239, 233, 0.62); }
   </style>
 </head>
 <body>
@@ -33,18 +35,18 @@
       <span id="legend-title">Metric bands</span>
       <select id="metric-select" style="max-width:160px;"></select>
     </div>
-    <div class="subtitle" id="legend-subtitle">Relative to bbox average</div>
-    <div class="row"><span class="swatch" style="background:#00441b"></span><span>&le; 0.50× avg (very cheap)</span></div>
-    <div class="row"><span class="swatch" style="background:#006d2c"></span><span>&le; 0.75× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#31a354"></span><span>&le; 0.90× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#74c476"></span><span>&le; 0.97× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#c7e9c0"></span><span>&le; 1.00× avg</span></div>
+    <div class="subtitle" id="legend-subtitle">30-day area average (EUR)</div>
+    <div class="row"><span class="swatch" style="background:#00441b"></span><span>&le; 215</span></div>
+    <div class="row"><span class="swatch" style="background:#006d2c"></span><span>215 – 225</span></div>
+    <div class="row"><span class="swatch" style="background:#31a354"></span><span>225 – 235</span></div>
+    <div class="row"><span class="swatch" style="background:#74c476"></span><span>235 – 240</span></div>
+    <div class="row"><span class="swatch" style="background:#8fd18b"></span><span>240 – 250</span></div>
     <hr style="border:none;border-top:1px solid rgba(0,0,0,0.12);margin:8px 0;" />
-    <div class="row"><span class="swatch" style="background:#fee5d9"></span><span>&gt; 1.00× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#fcae91"></span><span>&ge; 1.10× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#fb6a4a"></span><span>&ge; 1.25× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#de2d26"></span><span>&ge; 1.50× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#a50f15"></span><span>&ge; 2.00× avg (very expensive)</span></div>
+    <div class="row"><span class="swatch" style="background:#fdc48c"></span><span>250 – 260</span></div>
+    <div class="row"><span class="swatch" style="background:#fcae91"></span><span>260 – 265</span></div>
+    <div class="row"><span class="swatch" style="background:#fb6a4a"></span><span>265 – 275</span></div>
+    <div class="row"><span class="swatch" style="background:#de2d26"></span><span>275 – 290</span></div>
+    <div class="row"><span class="swatch" style="background:#a50f15"></span><span>&gt; 290</span></div>
   </div>
   <script src="https://unpkg.com/maplibre-gl@3.6.1/dist/maplibre-gl.js"></script>
   <script>
@@ -126,17 +128,13 @@
       return depth;
     }
 
-    function depthForZoom(zoom) {
-      // Must match api ZoomDepthMapper: zoom <= 6 => 0, zoom >= 11 => 5, else z-6
-      const z = Math.floor(Number(zoom));
-      if (!Number.isFinite(z)) return 0;
-      if (z <= 6) return 0;
-      if (z >= 11) return 5;
-      return z - 6;
+    function depthFromAreaKey(areaKey) {
+      // area_key is gid_0..gid_5, the same fields the API derives depth from.
+      return areaKey.split('|').slice(1).filter(Boolean).length;
     }
 
     map.on('load', () => {
-      let currentMetricId = 'price_eur_per_m2_land';
+      let currentMetricId = null;
 
       // Local dev note:
       // - In Ingress-style setups, the browser can reach the API at same-origin `/api/...`.
@@ -154,7 +152,7 @@
       const legendTitle = document.getElementById('legend-title');
 
       function setLegendTitle() {
-        if (legendTitle) legendTitle.textContent = `Bands: ${currentMetricId}`;
+        if (legendTitle) legendTitle.textContent = currentMetricId ? `Bands: ${currentMetricId}` : 'Metric bands';
       }
       setLegendTitle();
 
@@ -173,8 +171,8 @@
         2: '#006d2c',
         3: '#31a354',
         4: '#74c476',
-        5: '#c7e9c0',
-        6: '#fee5d9',
+        5: '#8fd18b',
+        6: '#fdc48c',
         7: '#fcae91',
         8: '#fb6a4a',
         9: '#de2d26',
@@ -234,8 +232,8 @@
         source: 'admin-tiles',
         'source-layer': 'admin',
         paint: {
-          'line-color': '#ff0000',
-          'line-width': 2
+          'line-color': '#000000',
+          'line-width': 1
         }
       });
 
@@ -320,11 +318,7 @@
           const avgNum = Number(st.avg);
           const band = st.band;
           if (!Number.isFinite(avgNum) || band == null) return null;
-          if (!Number.isFinite(currentGlobalAvg) || currentGlobalAvg === 0) {
-            return `avg: ${avgNum.toFixed(0)} (band ${band})`;
-          }
-          const ratioNum = avgNum / currentGlobalAvg;
-          return `avg: ${avgNum.toFixed(0)} (bbox avg: ${currentGlobalAvg.toFixed(0)}, ${ratioNum.toFixed(2)}×, band ${band})`;
+          return `avg: ${avgNum.toFixed(0)} (band ${band})`;
         })();
 
         if (tooltip) {
@@ -346,8 +340,8 @@
         };
       }
 
-      let currentGlobalAvg = NaN;
       let lastRequestKey = null;
+      let requestSeq = 0;
       let lastMetricsByAreaKey = new Map();
 
       function roundCoord(x, decimals) {
@@ -355,34 +349,26 @@
         return Math.round(x * p) / p;
       }
 
-      function computeRequestKey() {
+      function visibleDepths() {
+        const depths = new Set();
+        for (const f of map.queryRenderedFeatures(undefined, { layers: ['boundaries-fill'] })) {
+          const areaKey = f.properties && f.properties.area_key;
+          if (areaKey) depths.add(depthFromAreaKey(areaKey));
+        }
+        return [...depths].sort();
+      }
+
+      function computeRequestKey(depths) {
         const b = map.getBounds();
-        const z = map.getZoom();
-        const effectiveDepth = computeEffectiveMetricsDepth();
-        // Keyed on a rounded bbox + zoom + metric to avoid unnecessary refetches on tiny pans.
+        // Keyed on a rounded bbox + depths + metric to avoid unnecessary refetches on tiny pans.
         return [
           currentMetricId,
-          String(effectiveDepth),
+          depths.join(','),
           roundCoord(b.getWest(), 4),
           roundCoord(b.getSouth(), 4),
           roundCoord(b.getEast(), 4),
           roundCoord(b.getNorth(), 4)
         ].join('|');
-      }
-
-      function computeEffectiveMetricsDepth() {
-        const desired = depthForZoom(map.getZoom());
-        // If tiles have been clamped (countries with missing deep levels), find the max depth actually present
-        // in currently-rendered features and clamp the metrics request to that.
-        const rendered = map.queryRenderedFeatures(undefined, { layers: ['boundaries-fill'] }) || [];
-        let maxPresent = null;
-        for (const f of rendered) {
-          const d = computeDepthFromProps(f && f.properties);
-          if (maxPresent == null || d > maxPresent) maxPresent = d;
-          if (maxPresent === 5) break;
-        }
-        if (maxPresent == null) return desired;
-        return Math.min(desired, maxPresent);
       }
 
       function applyMetricStatesToVisibleTiles() {
@@ -408,58 +394,53 @@
       }
 
       async function refreshAreaMetrics() {
+        // Depths can only be read once the tiles are in; 'idle' calls again when they are.
+        if (!currentMetricId || !map.areTilesLoaded()) return;
+        const depths = visibleDepths();
+        if (depths.length === 0) return;
+        const requestKey = computeRequestKey(depths);
+        if (requestKey === lastRequestKey) return;
+        lastRequestKey = requestKey;
+        const seq = ++requestSeq;
+
         try {
-          const requestKey = computeRequestKey();
-          if (requestKey === lastRequestKey) {
-            applyMetricStatesToVisibleTiles();
-            return;
-          }
-          lastRequestKey = requestKey;
-
           const b = map.getBounds();
-          const url = new URL(apiBase + '/area-metrics-values');
-          url.searchParams.set('minLon', String(b.getWest()));
-          url.searchParams.set('minLat', String(b.getSouth()));
-          url.searchParams.set('maxLon', String(b.getEast()));
-          url.searchParams.set('maxLat', String(b.getNorth()));
-          url.searchParams.set('metricId', currentMetricId);
-          url.searchParams.set('depth', String(computeEffectiveMetricsDepth()));
+          const responses = await Promise.all(depths.map(async (depth) => {
+            const url = new URL(apiBase + '/area-metrics-values');
+            url.searchParams.set('minLon', String(b.getWest()));
+            url.searchParams.set('minLat', String(b.getSouth()));
+            url.searchParams.set('maxLon', String(b.getEast()));
+            url.searchParams.set('maxLat', String(b.getNorth()));
+            url.searchParams.set('metricId', currentMetricId);
+            url.searchParams.set('depth', String(depth));
 
-          const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
-          if (res.status === 304) {
-            applyMetricStatesToVisibleTiles();
-            return;
-          }
-          if (!res.ok) return;
-
-          const payload = await res.json();
-          const items = (payload && Array.isArray(payload.items)) ? payload.items : [];
+            // The API's ETag ignores data changes, so a cached response can be out of date.
+            const res = await fetch(url.toString(), { cache: 'no-store', headers: { 'Accept': 'application/json' } });
+            if (!res.ok) throw new Error('area metrics fetch failed: ' + res.status);
+            return res.json();
+          }));
+          if (seq !== requestSeq) return;
 
           lastMetricsByAreaKey = new Map();
-          for (const it of items) {
-            if (!it || !it.area_key) continue;
-            lastMetricsByAreaKey.set(it.area_key, {
-              band: it.band,
-              avg: it.avg
-            });
-          }
-
-          // Update legend subtitle with the computed global average if available.
-          const subtitle = document.getElementById('legend-subtitle');
-          const v = payload ? Number(payload.global_avg) : NaN;
-          currentGlobalAvg = Number.isFinite(v) ? v : NaN;
-          if (subtitle && Number.isFinite(currentGlobalAvg)) {
-            subtitle.textContent = `Relative to bbox avg (${currentGlobalAvg.toFixed(0)})`;
+          for (const payload of responses) {
+            const items = (payload && Array.isArray(payload.items)) ? payload.items : [];
+            for (const it of items) {
+              if (!it || !it.area_key) continue;
+              lastMetricsByAreaKey.set(it.area_key, {
+                band: it.band,
+                avg: it.avg
+              });
+            }
           }
 
           applyMetricStatesToVisibleTiles();
         } catch (err) {
-          // best-effort overlay
+          if (seq === requestSeq) lastRequestKey = null;
+          console.warn(err);
         }
       }
 
-      const refreshAreaMetricsDebounced = debounce(refreshAreaMetrics, 250);
-      map.on('moveend', refreshAreaMetricsDebounced);
+      map.on('idle', refreshAreaMetrics);
 
       // Re-apply cached metrics as tiles stream in.
       const applyOnTilesDebounced = debounce(() => applyMetricStatesToVisibleTiles(), 100);
@@ -467,7 +448,6 @@
         if (!e || e.sourceId !== 'admin-tiles') return;
         applyOnTilesDebounced();
       });
-      refreshAreaMetrics();
 
       async function loadMetrics() {
         if (!metricSelect) return;
@@ -516,8 +496,7 @@
           metricSelect.disabled = false;
           metricSelect.innerHTML = '';
           const o = document.createElement('option');
-          o.value = currentMetricId;
-          o.textContent = currentMetricId;
+          o.textContent = 'Metrics unavailable';
           metricSelect.appendChild(o);
         }
       }
