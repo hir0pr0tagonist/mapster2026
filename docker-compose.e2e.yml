@@ -1,0 +1,45 @@
+version: '3.8'
+
+# Extension to main docker-compose.yml for E2E testing
+# Usage: docker compose -f docker-compose.yml -f docker-compose.e2e.yml up e2e
+
+services:
+  
+  e2e:
+    build:
+      context: .
+      dockerfile: Dockerfile.e2e
+    container_name: mapster-e2e-tests
+    depends_on:
+      - api
+      - web
+    environment:
+      # Playwright configuration
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      CI: "true"
+      
+    networks:
+      - mapster
+    
+    volumes:
+      # Store browser binaries
+      - playwright-cache:/ms-playwright
+      # Store test results
+      - ./test-results:/app/test-results
+      - ./playwright-report:/app/playwright-report
+      - ./screenshots:/app/screenshots
+    
+    command: >
+      sh -c "
+        echo '========================================' &&
+        echo 'MAPSTER E2E TEST SUITE' &&
+        echo '========================================' &&
+        npm test -- --reporter=html,json,junit
+      "
+
+volumes:
+  playwright-cache:
+    
+networks:
+  mapster:
+    external: true

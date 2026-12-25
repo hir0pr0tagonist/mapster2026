@@ -246,13 +246,15 @@ The STACKIT overlay replaces the import job’s minikube-only `hostPath` with an
 Create the required secret (edit values):
 
 ```sh
-kubectl -n mapster create secret generic object-storage-secret \
+  # If you use ./scripts/stackit/up.sh, this secret is created automatically.
+  # Manual fallback:
+  kubectl -n mapster create secret generic object-storage-secret \
   --from-literal=AWS_ACCESS_KEY_ID='YOUR_ACCESS_KEY' \
   --from-literal=AWS_SECRET_ACCESS_KEY='YOUR_SECRET_KEY' \
-  --from-literal=AWS_DEFAULT_REGION='us-east-1' \
-  --from-literal=S3_ENDPOINT='https://YOUR_S3_ENDPOINT' \
+  --from-literal=AWS_DEFAULT_REGION='eu01' \
+  --from-literal=S3_ENDPOINT='https://object.storage.eu01.onstackit.cloud' \
   --from-literal=S3_BUCKET='YOUR_BUCKET' \
-  --from-literal=S3_KEY='path/to/gadm_410-levels.gpkg'
+  --from-literal=S3_KEY='gadm_410-levels.gpkg'
 ```
 
 If your object storage is *not* S3-compatible, we can switch the download initContainer to use a pre-signed HTTPS URL + `curl` instead.

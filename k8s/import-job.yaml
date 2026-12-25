@@ -13,8 +13,8 @@ spec:
       restartPolicy: Never
       initContainers:
         - name: wait-for-db
-          image: postgis/postgis:latest
-          imagePullPolicy: IfNotPresent
+          image: postgis/postgis:16-3.4
+          imagePullPolicy: Always
           envFrom:
             - secretRef:
                 name: postgis-secret
@@ -29,7 +29,14 @@ spec:
       containers:
         - name: import
           image: mapster-cloud-import:latest
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Always
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2000m"
+              memory: "2Gi"
           command:
             - bash
             - -lc

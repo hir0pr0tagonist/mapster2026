@@ -1,0 +1,117 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-demo-shading
+  namespace: mapster
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: wait-for-schema
+          image: postgres:16-alpine
+          imagePullPolicy: Always
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          env:
+            - name: PGHOST
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: PGHOST
+            - name: PGPORT
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: PGPORT
+            - name: PGDATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: PGDATABASE
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: PGUSER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: PGPASSWORD
+          command: ["bash", "-lc"]
+          args:
+            - |
+              set -euo pipefail
+              echo "Waiting for required schema/tables (facts.metric) to exist..." >&2
+              deadline=$((SECONDS + 1800))
+              while true; do
+                exists=$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -Atc "select 1 from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid=c.relnamespace where n.nspname='facts' and c.relname='metric' limit 1;")
+                if [[ "$exists" == "1" ]]; then
+                  echo "Schema is ready." >&2
+                  break
+                fi
+                if (( SECONDS >= deadline )); then
+                  echo "Timed out waiting for schema readiness." >&2
+                  exit 1
+                fi
+                sleep 5
+              done
+      containers:
+        - name: psql
+          image: postgres:16-alpine
+          imagePullPolicy: Always
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          env:
+            - name: PGHOST
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: PGHOST
+            - name: PGPORT
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: PGPORT
+            - name: PGDATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: PGDATABASE
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: PGUSER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: PGPASSWORD
+          volumeMounts:
+            - name: seed-sql
+              mountPath: /sql
+              readOnly: true
+          command: ["bash", "-lc"]
+          args:
+            - |
+              set -euo pipefail
+              echo "Seeding demo shading data into Postgres..."
+              psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f /sql/seed.sql
+              echo "Done."
+      volumes:
+        - name: seed-sql
+          configMap:
+            name: seed-demo-shading-sql

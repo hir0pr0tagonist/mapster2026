@@ -24,6 +24,8 @@
     #legend .subtitle { color: #333; margin-bottom: 8px; }
     #legend .row { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
     #legend .swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.2); }
+    /* Mimics the map's 38% fill opacity over the basemap land colour. */
+    #legend .swatch { box-shadow: inset 0 0 0 14px rgba(242, 239, 233, 0.62); }
   </style>
 </head>
 <body>
@@ -33,32 +35,47 @@
       <span id="legend-title">Metric bands</span>
       <select id="metric-select" style="max-width:160px;"></select>
     </div>
-    <div class="subtitle" id="legend-subtitle">Relative to bbox average</div>
-    <div class="row"><span class="swatch" style="background:#00441b"></span><span>&le; 0.50× avg (very cheap)</span></div>
-    <div class="row"><span class="swatch" style="background:#006d2c"></span><span>&le; 0.75× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#31a354"></span><span>&le; 0.90× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#74c476"></span><span>&le; 0.97× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#c7e9c0"></span><span>&le; 1.00× avg</span></div>
+    <div class="subtitle" id="legend-subtitle">30-day area average (EUR)</div>
+    <div class="row"><span class="swatch" style="background:#00441b"></span><span>&le; 215</span></div>
+    <div class="row"><span class="swatch" style="background:#006d2c"></span><span>215 – 225</span></div>
+    <div class="row"><span class="swatch" style="background:#31a354"></span><span>225 – 235</span></div>
+    <div class="row"><span class="swatch" style="background:#74c476"></span><span>235 – 240</span></div>
+    <div class="row"><span class="swatch" style="background:#8fd18b"></span><span>240 – 250</span></div>
     <hr style="border:none;border-top:1px solid rgba(0,0,0,0.12);margin:8px 0;" />
-    <div class="row"><span class="swatch" style="background:#fee5d9"></span><span>&gt; 1.00× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#fcae91"></span><span>&ge; 1.10× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#fb6a4a"></span><span>&ge; 1.25× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#de2d26"></span><span>&ge; 1.50× avg</span></div>
-    <div class="row"><span class="swatch" style="background:#a50f15"></span><span>&ge; 2.00× avg (very expensive)</span></div>
+    <div class="row"><span class="swatch" style="background:#fdc48c"></span><span>250 – 260</span></div>
+    <div class="row"><span class="swatch" style="background:#fcae91"></span><span>260 – 265</span></div>
+    <div class="row"><span class="swatch" style="background:#fb6a4a"></span><span>265 – 275</span></div>
+    <div class="row"><span class="swatch" style="background:#de2d26"></span><span>275 – 290</span></div>
+    <div class="row"><span class="swatch" style="background:#a50f15"></span><span>&gt; 290</span></div>
   </div>
   <script src="https://unpkg.com/maplibre-gl@3.6.1/dist/maplibre-gl.js"></script>
   <script>
-        // Tooltip element
-        const tooltip = document.createElement('div');
-        tooltip.style.position = 'absolute';
-        tooltip.style.background = 'rgba(255,255,255,0.95)';
-        tooltip.style.border = '1px solid #888';
-        tooltip.style.borderRadius = '4px';
-        tooltip.style.padding = '4px 8px';
-        tooltip.style.pointerEvents = 'none';
-        tooltip.style.display = 'none';
-        tooltip.style.zIndex = '10';
-        document.body.appendChild(tooltip);
+        const ENABLE_TOOLTIP = false;
+
+        // Basic error logging to make debugging in DevTools easier.
+        window.addEventListener('error', (e) => {
+          console.error('Window error:', e && e.message, e);
+        });
+        window.addEventListener('unhandledrejection', (e) => {
+          console.error('Unhandled promise rejection:', e && e.reason, e);
+        });
+
+        // Tooltip element (optional).
+        // Tooltips can be surprisingly expensive on some browser/driver combos due to frequent DOM updates.
+        const tooltip = (() => {
+          if (!ENABLE_TOOLTIP) return null;
+          const el = document.createElement('div');
+          el.style.position = 'absolute';
+          el.style.background = 'rgba(255,255,255,0.95)';
+          el.style.border = '1px solid #888';
+          el.style.borderRadius = '4px';
+          el.style.padding = '4px 8px';
+          el.style.pointerEvents = 'none';
+          el.style.display = 'none';
+          el.style.zIndex = '10';
+          document.body.appendChild(el);
+          return el;
+        })();
       console.log("Mapster script loaded");
     const map = new maplibregl.Map({
       container: 'map',
@@ -92,6 +109,11 @@
       maxZoom: 11
     });
 
+    map.on('error', (e) => {
+      // MapLibre provides useful tile/style/source errors here.
+      console.error('MapLibre error:', e && (e.error || e));
+    });
+
     // Vector tiles (MVT) served by the API.
     // These auto-load as you pan/zoom, and are generally much faster than shipping large GeoJSON blobs.
 
@@ -106,8 +128,13 @@
       return depth;
     }
 
+    function depthFromAreaKey(areaKey) {
+      // area_key is gid_0..gid_5, the same fields the API derives depth from.
+      return areaKey.split('|').slice(1).filter(Boolean).length;
+    }
+
     map.on('load', () => {
-      let currentMetricId = 'price_eur_per_m2_land';
+      let currentMetricId = null;
 
       // Local dev note:
       // - In Ingress-style setups, the browser can reach the API at same-origin `/api/...`.
@@ -125,20 +152,18 @@
       const legendTitle = document.getElementById('legend-title');
 
       function setLegendTitle() {
-        if (legendTitle) legendTitle.textContent = `Bands: ${currentMetricId}`;
+        if (legendTitle) legendTitle.textContent = currentMetricId ? `Bands: ${currentMetricId}` : 'Metric bands';
       }
       setLegendTitle();
 
       map.addSource('admin-tiles', {
         type: 'vector',
         tiles: [apiBase + '/tiles/{z}/{x}/{y}.mvt'],
+          // Required for feature-state: use a stable per-area identifier as the feature id.
+          // area_key matches the metrics join key and stays stable across imports.
+          promoteId: 'area_key',
         minzoom: 0,
         maxzoom: 14
-      });
-
-      map.addSource('area-metrics', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] }
       });
 
       const bandToColor = {
@@ -146,8 +171,8 @@
         2: '#006d2c',
         3: '#31a354',
         4: '#74c476',
-        5: '#c7e9c0',
-        6: '#fee5d9',
+        5: '#8fd18b',
+        6: '#fdc48c',
         7: '#fcae91',
         8: '#fb6a4a',
         9: '#de2d26',
@@ -156,7 +181,7 @@
 
       const bandColorExpression = [
         'match',
-        ['get', 'band'],
+        ['feature-state', 'band'],
         1, bandToColor[1],
         2, bandToColor[2],
         3, bandToColor[3],
@@ -178,7 +203,8 @@
         'source-layer': 'admin',
         paint: {
           'fill-color': '#000000',
-          'fill-opacity': 0
+            // Keep it effectively invisible, but non-zero so hit-testing stays reliable.
+            'fill-opacity': 0.001
         }
       });
 
@@ -190,9 +216,13 @@
         'source-layer': 'admin',
         paint: {
           'fill-color': '#00aaff',
-          'fill-opacity': 0.18
-        },
-        filter: ['==', ['get', 'id'], '']
+          'fill-opacity': [
+            'case',
+            ['boolean', ['feature-state', 'hover'], false],
+            0.18,
+            0
+          ]
+        }
       });
 
       // Outline always on top.
@@ -202,51 +232,49 @@
         source: 'admin-tiles',
         'source-layer': 'admin',
         paint: {
-          'line-color': '#ff0000',
-          'line-width': 2
+          'line-color': '#000000',
+          'line-width': 1
         }
       });
 
-      // Metric shading (GeoJSON) underneath the boundary lines.
+      // Metric shading (vector tiles) underneath the boundary lines.
+      // We color by feature-state.band, which is populated from /area-metrics-values.
       map.addLayer({
-        id: 'area-metrics-fill',
+        id: 'metrics-fill',
         type: 'fill',
-        source: 'area-metrics',
+        source: 'admin-tiles',
+        'source-layer': 'admin',
         paint: {
           'fill-color': bandColorExpression,
           'fill-opacity': 0.38
         }
-      }, 'boundaries-line');
+      }, 'boundaries-highlight');
 
-      map.addLayer({
-        id: 'area-metrics-highlight',
-        type: 'fill',
-        source: 'area-metrics',
-        paint: {
-          'fill-color': '#00aaff',
-          'fill-opacity': 0.16
-        },
-        filter: ['==', ['get', 'area_key'], '']
-      }, 'boundaries-line');
+      // Hover highlight + tooltip.
+      // Attach events to the topmost hit-test layer (`boundaries-fill`) so pointer events fire reliably.
+      let hoveredFeatureId = null;
 
-      // Single mousemove handler (no duplicates on refresh).
-      map.on('mousemove', (e) => {
-        const metricsFeatures = map.queryRenderedFeatures(e.point, { layers: ['area-metrics-fill'] });
-        const features = map.queryRenderedFeatures(e.point, { layers: ['boundaries-fill'] });
+      map.on('mouseenter', 'boundaries-fill', () => {
+        map.getCanvas().style.cursor = 'pointer';
+      });
 
-        if (metricsFeatures && metricsFeatures.length > 0) {
-          const f = metricsFeatures[0];
-          const areaKey = f && f.properties ? f.properties.area_key : null;
-          if (areaKey) {
-            map.setFilter('area-metrics-highlight', ['==', ['get', 'area_key'], areaKey]);
-          }
-        } else {
-          map.setFilter('area-metrics-highlight', ['==', ['get', 'area_key'], '']);
+      map.on('mouseleave', 'boundaries-fill', () => {
+        map.getCanvas().style.cursor = '';
+        if (hoveredFeatureId != null) {
+          map.setFeatureState({ source: 'admin-tiles', sourceLayer: 'admin', id: hoveredFeatureId }, { hover: false });
+          hoveredFeatureId = null;
         }
+        if (tooltip) tooltip.style.display = 'none';
+      });
 
+      map.on('mousemove', 'boundaries-fill', (e) => {
+        const features = (e && e.features) ? e.features : [];
         if (!features || features.length === 0) {
-          map.setFilter('boundaries-highlight', ['==', ['get', 'id'], '']);
-          tooltip.style.display = 'none';
+          if (hoveredFeatureId != null) {
+            map.setFeatureState({ source: 'admin-tiles', sourceLayer: 'admin', id: hoveredFeatureId }, { hover: false });
+            hoveredFeatureId = null;
+          }
+          if (tooltip) tooltip.style.display = 'none';
           return;
         }
 
@@ -261,14 +289,19 @@
           }
         }
 
-        const bestId = best && best.properties ? best.properties.id : null;
-        if (bestId == null) {
-          map.setFilter('boundaries-highlight', ['==', ['get', 'id'], '']);
-          tooltip.style.display = 'none';
+        const bestFeatureId = (best && best.id != null) ? best.id : null;
+        if (bestFeatureId == null) {
+          if (tooltip) tooltip.style.display = 'none';
           return;
         }
 
-        map.setFilter('boundaries-highlight', ['==', ['get', 'id'], bestId]);
+        if (hoveredFeatureId !== bestFeatureId) {
+          if (hoveredFeatureId != null) {
+            map.setFeatureState({ source: 'admin-tiles', sourceLayer: 'admin', id: hoveredFeatureId }, { hover: false });
+          }
+          hoveredFeatureId = bestFeatureId;
+          map.setFeatureState({ source: 'admin-tiles', sourceLayer: 'admin', id: hoveredFeatureId }, { hover: true });
+        }
 
         const names = [];
         for (let i = 0; i <= 5; i++) {
@@ -281,27 +314,22 @@
         }
 
         const metricLine = (() => {
-          if (!metricsFeatures || metricsFeatures.length === 0) return null;
-          const p = metricsFeatures[0].properties || {};
-          const avg = p.avg;
-          const globalAvg = p.global_avg;
-          const ratio = p.ratio_to_avg;
-          const band = p.band;
-          if (avg == null || globalAvg == null || ratio == null || band == null) return null;
-          const avgNum = Number(avg);
-          const globalNum = Number(globalAvg);
-          const ratioNum = Number(ratio);
-          if (!Number.isFinite(avgNum) || !Number.isFinite(globalNum) || !Number.isFinite(ratioNum)) return null;
-          return `avg: ${avgNum.toFixed(0)} (bbox avg: ${globalNum.toFixed(0)}, ${ratioNum.toFixed(2)}×, band ${band})`;
+          const st = map.getFeatureState({ source: 'admin-tiles', sourceLayer: 'admin', id: bestFeatureId }) || {};
+          const avgNum = Number(st.avg);
+          const band = st.band;
+          if (!Number.isFinite(avgNum) || band == null) return null;
+          return `avg: ${avgNum.toFixed(0)} (band ${band})`;
         })();
 
-        tooltip.innerText = [
-          ...(names.length > 0 ? [names.join('\n')] : ['Unknown']),
-          ...(metricLine ? [metricLine] : [])
-        ].join('\n');
-        tooltip.style.display = 'block';
-        tooltip.style.left = (e.originalEvent.clientX + 10) + 'px';
-        tooltip.style.top = (e.originalEvent.clientY + 10) + 'px';
+        if (tooltip) {
+          tooltip.innerText = [
+            ...(names.length > 0 ? [names.join('\n')] : ['Unknown']),
+            ...(metricLine ? [metricLine] : [])
+          ].join('\n');
+          tooltip.style.display = 'block';
+          tooltip.style.left = (e.originalEvent.clientX + 10) + 'px';
+          tooltip.style.top = (e.originalEvent.clientY + 10) + 'px';
+        }
       });
 
       function debounce(fn, ms) {
@@ -312,40 +340,114 @@
         };
       }
 
-      async function refreshAreaMetrics() {
-        try {
-          const b = map.getBounds();
-          const url = new URL(apiBase + '/area-metrics');
-          url.searchParams.set('minLon', String(b.getWest()));
-          url.searchParams.set('minLat', String(b.getSouth()));
-          url.searchParams.set('maxLon', String(b.getEast()));
-          url.searchParams.set('maxLat', String(b.getNorth()));
-          url.searchParams.set('metricId', currentMetricId);
-          url.searchParams.set('zoom', String(map.getZoom()));
+      let lastRequestKey = null;
+      let requestSeq = 0;
+      let lastMetricsByAreaKey = new Map();
 
-          const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
-          if (!res.ok) return;
+      function roundCoord(x, decimals) {
+        const p = Math.pow(10, decimals);
+        return Math.round(x * p) / p;
+      }
 
-          const geojson = await res.json();
-          const src = map.getSource('area-metrics');
-          if (src && src.setData) src.setData(geojson);
+      function visibleDepths() {
+        const depths = new Set();
+        for (const f of map.queryRenderedFeatures(undefined, { layers: ['boundaries-fill'] })) {
+          const areaKey = f.properties && f.properties.area_key;
+          if (areaKey) depths.add(depthFromAreaKey(areaKey));
+        }
+        return [...depths].sort();
+      }
 
-          // Update legend subtitle with the computed global average if available.
-          const subtitle = document.getElementById('legend-subtitle');
-          const features = geojson && geojson.features ? geojson.features : [];
-          const first = features.find(f => f && f.properties && f.properties.global_avg != null);
-          if (subtitle && first && first.properties && first.properties.global_avg != null) {
-            const v = Number(first.properties.global_avg);
-            if (Number.isFinite(v)) subtitle.textContent = `Relative to bbox avg (${v.toFixed(0)})`;
+      function computeRequestKey(depths) {
+        const b = map.getBounds();
+        // Keyed on a rounded bbox + depths + metric to avoid unnecessary refetches on tiny pans.
+        return [
+          currentMetricId,
+          depths.join(','),
+          roundCoord(b.getWest(), 4),
+          roundCoord(b.getSouth(), 4),
+          roundCoord(b.getEast(), 4),
+          roundCoord(b.getNorth(), 4)
+        ].join('|');
+      }
+
+      function applyMetricStatesToVisibleTiles() {
+        // Apply whatever we have cached to currently rendered features.
+        // This ensures newly loaded tiles get colored even if the last fetch was a 304.
+        const rendered = map.queryRenderedFeatures(undefined, { layers: ['boundaries-fill'] }) || [];
+        for (const f of rendered) {
+          const id = f && f.id;
+          const props = f && f.properties;
+          const areaKey = props ? props.area_key : null;
+          if (id == null || !areaKey) continue;
+
+          const m = lastMetricsByAreaKey.get(areaKey);
+          if (!m) {
+            map.setFeatureState({ source: 'admin-tiles', sourceLayer: 'admin', id }, { band: null, avg: null });
+            continue;
           }
-        } catch (err) {
-          // best-effort overlay
+          map.setFeatureState(
+            { source: 'admin-tiles', sourceLayer: 'admin', id },
+            { band: m.band ?? null, avg: m.avg ?? null }
+          );
         }
       }
 
-      const refreshAreaMetricsDebounced = debounce(refreshAreaMetrics, 250);
-      map.on('moveend', refreshAreaMetricsDebounced);
-      refreshAreaMetrics();
+      async function refreshAreaMetrics() {
+        // Depths can only be read once the tiles are in; 'idle' calls again when they are.
+        if (!currentMetricId || !map.areTilesLoaded()) return;
+        const depths = visibleDepths();
+        if (depths.length === 0) return;
+        const requestKey = computeRequestKey(depths);
+        if (requestKey === lastRequestKey) return;
+        lastRequestKey = requestKey;
+        const seq = ++requestSeq;
+
+        try {
+          const b = map.getBounds();
+          const responses = await Promise.all(depths.map(async (depth) => {
+            const url = new URL(apiBase + '/area-metrics-values');
+            url.searchParams.set('minLon', String(b.getWest()));
+            url.searchParams.set('minLat', String(b.getSouth()));
+            url.searchParams.set('maxLon', String(b.getEast()));
+            url.searchParams.set('maxLat', String(b.getNorth()));
+            url.searchParams.set('metricId', currentMetricId);
+            url.searchParams.set('depth', String(depth));
+
+            // The API's ETag ignores data changes, so a cached response can be out of date.
+            const res = await fetch(url.toString(), { cache: 'no-store', headers: { 'Accept': 'application/json' } });
+            if (!res.ok) throw new Error('area metrics fetch failed: ' + res.status);
+            return res.json();
+          }));
+          if (seq !== requestSeq) return;
+
+          lastMetricsByAreaKey = new Map();
+          for (const payload of responses) {
+            const items = (payload && Array.isArray(payload.items)) ? payload.items : [];
+            for (const it of items) {
+              if (!it || !it.area_key) continue;
+              lastMetricsByAreaKey.set(it.area_key, {
+                band: it.band,
+                avg: it.avg
+              });
+            }
+          }
+
+          applyMetricStatesToVisibleTiles();
+        } catch (err) {
+          if (seq === requestSeq) lastRequestKey = null;
+          console.warn(err);
+        }
+      }
+
+      map.on('idle', refreshAreaMetrics);
+
+      // Re-apply cached metrics as tiles stream in.
+      const applyOnTilesDebounced = debounce(() => applyMetricStatesToVisibleTiles(), 100);
+      map.on('sourcedata', (e) => {
+        if (!e || e.sourceId !== 'admin-tiles') return;
+        applyOnTilesDebounced();
+      });
 
       async function loadMetrics() {
         if (!metricSelect) return;
@@ -394,8 +496,7 @@
           metricSelect.disabled = false;
           metricSelect.innerHTML = '';
           const o = document.createElement('option');
-          o.value = currentMetricId;
-          o.textContent = currentMetricId;
+          o.textContent = 'Metrics unavailable';
           metricSelect.appendChild(o);
         }
       }

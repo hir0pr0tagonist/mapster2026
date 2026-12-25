@@ -8,8 +8,8 @@ spec:
     spec:
       initContainers:
         - name: download-gpkg
-          image: amazon/aws-cli:2.15.57
-          imagePullPolicy: IfNotPresent
+          image: amazon/aws-cli:2.34.0
+          imagePullPolicy: Always
           env:
             - name: AWS_EC2_METADATA_DISABLED
               value: "true"
