@@ -1,0 +1,26 @@
+{
+  "name": "mapster-e2e",
+  "version": "1.0.0",
+  "description": "End-to-end tests for Mapster using Playwright",
+  "scripts": {
+    "test": "playwright test",
+    "test:debug": "playwright test --debug",
+    "test:headed": "playwright test --headed",
+    "test:ui": "playwright test --ui",
+    "test:chrome": "playwright test --project=chromium",
+    "test:firefox": "playwright test --project=firefox",
+    "test:webkit": "playwright test --project=webkit",
+    "test:codegen": "playwright codegen http://localhost:8081"
+  },
+  "keywords": [
+    "playwright",
+    "testing",
+    "e2e",
+    "mapster"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@playwright/test": "^1.48.0"
+  }
+}
