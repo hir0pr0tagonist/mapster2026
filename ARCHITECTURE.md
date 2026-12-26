@@ -71,7 +71,7 @@ For fast “aggregate up” behavior (Option 1: never distribute down), the impo
   - Parameters: `minLon`, `minLat`, `maxLon`, `maxLat`, `metricId`, optional `depth`/`zoom`, optional `from`/`to`.
   - Response includes:
     - `items[]` with `{ area_key, avg, band }` used for client-side join.
-    - `global_avg` for legend/tooltip context.
+  - `band` (1..10) comes from fixed EUR ranges applied to each area's average over the date window (default: last 30 days), so it does not depend on the viewport.
   - This avoids duplicating geometry (GeoJSON) that is already provided via vector tiles.
 
 - `GET /api/area-metrics`
@@ -169,7 +169,7 @@ Ingress is handled by an Ingress controller (e.g. ingress-nginx). The Ingress re
 3. **API runs an MVT query in PostGIS constrained to the tile envelope (fast index-friendly filtering + clipping).**
 4. **API returns MVT bytes with gzip + caching headers.**
 5. **Frontend renders boundaries as vector line/fill layers and supports hover highlighting.**
-6. **Frontend fetches metric values from `/api/area-metrics-values` for the current bbox + effective depth.**
+6. **Once tiles have loaded, the frontend fetches metric values from `/api/area-metrics-values` for the current bbox, once for each depth on screen.**
 7. **Frontend joins metrics onto vector-tile features by `area_key` and applies `feature-state` (`band`, `avg`).**
 
 GeoJSON overlays remain available for debugging and diagnostics (`/api/overlays`).
@@ -193,7 +193,7 @@ For both overlays and tiles, OSM zoom 6..11 is mapped to depth 0..5.
 ### Tile depth clamping (missing deep levels)
 Some countries do not have full admin coverage at depths 3–5. To avoid empty vector tiles at high zoom, the tile endpoint clamps the requested depth to the deepest level available *within the tile*.
 
-The UI mirrors this by clamping the metrics request depth to the maximum depth actually present in currently-rendered features (so shading stays aligned with whatever depth the tile endpoint is returning).
+The UI does not derive the depth from the zoom level: it reads the depths of the rendered features from their `area_key` and requests metrics for each of them.
 
 ## File/Directory Structure (Key Parts)
 - `docker-compose.yml` — Orchestrates all services.
@@ -217,6 +217,73 @@ See [k8s/overlays/stackit/](k8s/overlays/stackit/).
 ### PostGIS on Kubernetes volumes
 
 On some storage backends, mounting the PV directly at `/var/lib/postgresql/data` causes `initdb` to fail because the mount contains a `lost+found` directory. The Kubernetes manifests set `PGDATA` to a subdirectory (e.g. `/var/lib/postgresql/data/pgdata`) to avoid this.
+
+## Planned: flexible area hierarchy (districts and neighbourhoods)
+
+**Status:** agreed on 2026-12-26, not yet implemented. The sections above describe the current system.
+
+### Goal
+
+Support city districts and neighbourhoods (e.g. Berlin's Bezirke and Ortsteile, New York's boroughs and neighbourhoods), worldwide as far as data allows. Each place goes only as deep as its data does.
+
+### Area model
+
+Our own area table replaces the fixed levels `gid_0..gid_5`. GADM becomes one source among several.
+
+| Field | Purpose |
+|---|---|
+| `area_id` | Our own stable ID |
+| `parent_id` | Exactly one parent; drives the price totals |
+| `type` | Kind of area (e.g. city, district, neighbourhood); drives when it appears on the map |
+| `boundary_status` | `official`, `statistical` or `informal` |
+| `source`, `source_id` | Where the boundary came from |
+| `valid_from`, `valid_to` | Boundary changes over time |
+| `geom` | Boundary |
+
+- The closure table `geo.admin_area_ancestors` is built from `parent_id`.
+- The number of levels varies by branch. A level number says nothing about the kind of area.
+- Identical copies of one shape (Berlin appears at depths 1 to 4) become a single area.
+- Cities that group several areas get their own entry (New York City sits between the state and its boroughs).
+- Existing facts keyed by `area_key` have to be migrated to the new IDs.
+
+### Prices
+
+- A record counts for its own area and every area above it. Nothing is stored downwards.
+- An area without data displays the value of its nearest parent with data, marked as inherited. This is for display only, so nothing is counted twice.
+- When smaller areas are added, records with coordinates are reassigned and the totals rebuilt.
+
+### Importing boundaries
+
+```mermaid
+flowchart LR
+    A[Original file, kept as received] --> B[Staging]
+    B --> C[Per-source mapping]
+    C --> D[Validation]
+    D --> E[Area table]
+```
+
+- The per-source mapping names the ID and name fields, coordinate system, parent, type, boundary status and licence.
+- Validation checks geometry, stable unique IDs, one parent per area, no overlaps between siblings and that children fill their parent. Small edge mismatches between sources are clipped.
+- An import is published completely or not at all, and can be rerun without wiping other sources.
+
+### Licensing
+
+[GADM](https://gadm.org/license.html) does not allow commercial use or redistribution without permission. Mapster is non-commercial for now. Before any commercial use, request a licence; the `source` field shows which areas are affected.
+
+### Order of work
+
+1. **Tiles:** draw the deepest suitable area for each place. Today each tile draws a single depth, so (from the code, untested) areas in shallower branches can disappear.
+2. **Area table:** create it, load GADM into it and migrate the facts.
+3. **Repeatable import:** the current script drops `admin_areas`, which `geo.admin_areas` depends on, so rerunning it on an existing database should fail (untested).
+4. **Adapt readers:** metrics endpoints, web page, point assignment and demo data.
+5. **Totals rebuild job** for reassigned records.
+6. **Berlin pilot** (Bezirke and Ortsteile), then **New York** as the test for non-official neighbourhoods.
+
+### Open points
+
+- The final list of area types, and the on-screen size at which each appears.
+- How closely children must fill their parent.
+- Whether an area with very few records counts as having no data.
 
 ## Future Extensions
 - Add authentication/authorization to API.
