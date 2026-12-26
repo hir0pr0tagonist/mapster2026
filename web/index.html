@@ -158,7 +158,7 @@
 
       map.addSource('admin-tiles', {
         type: 'vector',
-        tiles: [apiBase + '/tiles/{z}/{x}/{y}.mvt'],
+        tiles: [apiBase + '/tiles/{z}/{x}/{y}.mvt?v=2'],
           // Required for feature-state: use a stable per-area identifier as the feature id.
           // area_key matches the metrics join key and stays stable across imports.
           promoteId: 'area_key',
