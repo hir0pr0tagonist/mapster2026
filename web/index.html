@@ -22,6 +22,9 @@
     }
     #legend .title { font-weight: 600; margin-bottom: 6px; }
     #legend .subtitle { color: #333; margin-bottom: 8px; }
+    #area-info { min-height: 48px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid rgba(0,0,0,0.12); overflow-wrap: anywhere; }
+    #area-name { font-size: 14px; font-weight: 600; }
+    #area-parents { color: #555; }
     #legend .row { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
     #legend .swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.2); }
     /* Mimics the map's 38% fill opacity over the basemap land colour. */
@@ -36,6 +39,11 @@
       <select id="metric-select" style="max-width:160px;"></select>
     </div>
     <div class="subtitle" id="legend-subtitle">30-day area average (EUR)</div>
+    <div id="area-info" aria-live="polite">
+      <div id="area-name"></div>
+      <div id="area-parents"></div>
+      <div id="area-value"></div>
+    </div>
     <div class="row"><span class="swatch" style="background:#00441b"></span><span>&le; 215</span></div>
     <div class="row"><span class="swatch" style="background:#006d2c"></span><span>215 – 225</span></div>
     <div class="row"><span class="swatch" style="background:#31a354"></span><span>225 – 235</span></div>
@@ -50,8 +58,6 @@
   </div>
   <script src="https://unpkg.com/maplibre-gl@3.6.1/dist/maplibre-gl.js"></script>
   <script>
-        const ENABLE_TOOLTIP = false;
-
         // Basic error logging to make debugging in DevTools easier.
         window.addEventListener('error', (e) => {
           console.error('Window error:', e && e.message, e);
@@ -60,22 +66,6 @@
           console.error('Unhandled promise rejection:', e && e.reason, e);
         });
 
-        // Tooltip element (optional).
-        // Tooltips can be surprisingly expensive on some browser/driver combos due to frequent DOM updates.
-        const tooltip = (() => {
-          if (!ENABLE_TOOLTIP) return null;
-          const el = document.createElement('div');
-          el.style.position = 'absolute';
-          el.style.background = 'rgba(255,255,255,0.95)';
-          el.style.border = '1px solid #888';
-          el.style.borderRadius = '4px';
-          el.style.padding = '4px 8px';
-          el.style.pointerEvents = 'none';
-          el.style.display = 'none';
-          el.style.zIndex = '10';
-          document.body.appendChild(el);
-          return el;
-        })();
       console.log("Mapster script loaded");
     const map = new maplibregl.Map({
       container: 'map',
@@ -249,86 +239,67 @@
         }
       }, 'boundaries-highlight');
 
-      // Hover highlight + tooltip.
-      // Attach events to the topmost hit-test layer (`boundaries-fill`) so pointer events fire reliably.
-      let hoveredFeatureId = null;
+      // Area selection: follows the pointer where there is one, set by tapping otherwise.
+      const canHover = window.matchMedia('(hover: hover)').matches;
+      let selectedArea = null;
 
-      map.on('mouseenter', 'boundaries-fill', () => {
-        map.getCanvas().style.cursor = 'pointer';
+      function mostDetailed(features) {
+        let best = null;
+        for (const f of features || []) {
+          if (f.id != null && (!best || computeDepthFromProps(f.properties) > computeDepthFromProps(best.properties))) best = f;
+        }
+        return best;
+      }
+
+      function renderAreaInfo() {
+        const props = selectedArea ? selectedArea.properties : {};
+        // Own name first, then its parents; city-states repeat a name across levels.
+        const names = [0, 1, 2, 3, 4, 5]
+          .map((i) => props['name_' + i])
+          .filter((v, i, all) => typeof v === 'string' && v.trim() !== '' && v !== all[i - 1])
+          .reverse();
+        const metric = selectedArea ? lastMetricsByAreaKey.get(props.area_key) : null;
+
+        document.getElementById('area-name').textContent = selectedArea
+          ? (names[0] || 'Unnamed area')
+          : (canHover ? 'Point at an area' : 'Tap an area');
+        document.getElementById('area-parents').textContent = names.slice(1).join(', ');
+        document.getElementById('area-value').textContent = !selectedArea ? ''
+          : (metric && metric.avg != null ? `${Number(metric.avg).toFixed(0)} EUR` : 'No data');
+      }
+
+      function setHighlight(area, on) {
+        if (area) map.setFeatureState({ source: 'admin-tiles', sourceLayer: 'admin', id: area.id }, { hover: on });
+      }
+
+      function selectArea(area) {
+        if ((area && area.id) === (selectedArea && selectedArea.id)) return;
+        setHighlight(selectedArea, false);
+        selectedArea = area;
+        setHighlight(selectedArea, true);
+        renderAreaInfo();
+      }
+
+      // Touch browsers emulate mouse events, which would drop a tapped selection again.
+      if (canHover) {
+        map.on('mouseenter', 'boundaries-fill', () => {
+          map.getCanvas().style.cursor = 'pointer';
+        });
+        map.on('mousemove', 'boundaries-fill', (e) => selectArea(mostDetailed(e.features)));
+        map.on('mouseleave', 'boundaries-fill', () => {
+          map.getCanvas().style.cursor = '';
+          selectArea(null);
+        });
+      }
+      map.on('click', (e) => {
+        selectArea(mostDetailed(map.queryRenderedFeatures(e.point, { layers: ['boundaries-fill'] })));
       });
 
-      map.on('mouseleave', 'boundaries-fill', () => {
-        map.getCanvas().style.cursor = '';
-        if (hoveredFeatureId != null) {
-          map.setFeatureState({ source: 'admin-tiles', sourceLayer: 'admin', id: hoveredFeatureId }, { hover: false });
-          hoveredFeatureId = null;
-        }
-        if (tooltip) tooltip.style.display = 'none';
-      });
-
-      map.on('mousemove', 'boundaries-fill', (e) => {
-        const features = (e && e.features) ? e.features : [];
-        if (!features || features.length === 0) {
-          if (hoveredFeatureId != null) {
-            map.setFeatureState({ source: 'admin-tiles', sourceLayer: 'admin', id: hoveredFeatureId }, { hover: false });
-            hoveredFeatureId = null;
-          }
-          if (tooltip) tooltip.style.display = 'none';
-          return;
-        }
-
-        // Prefer the most detailed feature if multiple overlap.
-        let best = features[0];
-        let bestDepth = computeDepthFromProps(best.properties);
-        for (const f of features) {
-          const d = computeDepthFromProps(f.properties);
-          if (d > bestDepth) {
-            best = f;
-            bestDepth = d;
-          }
-        }
-
-        const bestFeatureId = (best && best.id != null) ? best.id : null;
-        if (bestFeatureId == null) {
-          if (tooltip) tooltip.style.display = 'none';
-          return;
-        }
-
-        if (hoveredFeatureId !== bestFeatureId) {
-          if (hoveredFeatureId != null) {
-            map.setFeatureState({ source: 'admin-tiles', sourceLayer: 'admin', id: hoveredFeatureId }, { hover: false });
-          }
-          hoveredFeatureId = bestFeatureId;
-          map.setFeatureState({ source: 'admin-tiles', sourceLayer: 'admin', id: hoveredFeatureId }, { hover: true });
-        }
-
-        const names = [];
-        for (let i = 0; i <= 5; i++) {
-          const key = 'name_' + i;
-          const v = best.properties && best.properties[key];
-          if (typeof v === 'string' && v.trim() !== '') names.push(v);
-        }
-        if (names.length === 0 && best.properties && best.properties.name) {
-          names.push(best.properties.name);
-        }
-
-        const metricLine = (() => {
-          const st = map.getFeatureState({ source: 'admin-tiles', sourceLayer: 'admin', id: bestFeatureId }) || {};
-          const avgNum = Number(st.avg);
-          const band = st.band;
-          if (!Number.isFinite(avgNum) || band == null) return null;
-          return `avg: ${avgNum.toFixed(0)} (band ${band})`;
-        })();
-
-        if (tooltip) {
-          tooltip.innerText = [
-            ...(names.length > 0 ? [names.join('\n')] : ['Unknown']),
-            ...(metricLine ? [metricLine] : [])
-          ].join('\n');
-          tooltip.style.display = 'block';
-          tooltip.style.left = (e.originalEvent.clientX + 10) + 'px';
-          tooltip.style.top = (e.originalEvent.clientY + 10) + 'px';
-        }
+      // Zooming to another level or panning away removes the selected area from the map.
+      map.on('idle', () => {
+        if (!selectedArea || !map.areTilesLoaded()) return;
+        const visible = map.queryRenderedFeatures(undefined, { layers: ['boundaries-fill'] });
+        if (!visible.some((f) => f.id === selectedArea.id)) selectArea(null);
       });
 
       function debounce(fn, ms) {
@@ -390,6 +361,7 @@
             { band: m.band ?? null, avg: m.avg ?? null }
           );
         }
+        renderAreaInfo();
       }
 
       async function refreshAreaMetrics() {
@@ -440,6 +412,7 @@
       }
 
       map.on('idle', refreshAreaMetrics);
+      renderAreaInfo();
 
       // Re-apply cached metrics as tiles stream in.
       const applyOnTilesDebounced = debounce(() => applyMetricStatesToVisibleTiles(), 100);
