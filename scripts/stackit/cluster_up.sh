@@ -70,7 +70,7 @@ PY
 if [[ "$exists" != "true" ]]; then
   echo "Creating SKE cluster '$STACKIT_SKE_CLUSTER_NAME' (node cap: ${STACKIT_SKE_MAX_CPU} vCPU / ${STACKIT_SKE_MAX_RAM_GB}GB)..." >&2
 
-  options_json=$(stackit_json ske options --machine-types)
+  options_json=$(stackit_json ske options machine-types)
   payload_json=$(stackit_json ske cluster generate-payload)
 
   tmp_payload="$SCRIPT_DIR/.ske-payload.${STACKIT_SKE_CLUSTER_NAME}.json"
@@ -224,6 +224,24 @@ PY
   state_write skeClusterName '"'"$STACKIT_SKE_CLUSTER_NAME"'"'
   state_write skeKubeconfigPath '"'"$STACKIT_SKE_KUBECONFIG_PATH"'"'
 fi
+
+# A kubeconfig issued before this has no server address, and kubectl then talks to localhost:8080.
+echo "Waiting for cluster '$STACKIT_SKE_CLUSTER_NAME' to become healthy..." >&2
+STACKIT_SKE_HEALTHY_TIMEOUT_SECONDS="${STACKIT_SKE_HEALTHY_TIMEOUT_SECONDS:-1800}"
+STACKIT_SKE_HEALTHY_RETRY_SECONDS="${STACKIT_SKE_HEALTHY_RETRY_SECONDS:-20}"
+waited=0
+while true; do
+    status=$(stackit_json ske cluster describe "$STACKIT_SKE_CLUSTER_NAME" |
+        python3 -c 'import json,sys; print(json.load(sys.stdin).get("status", {}).get("aggregated", ""))') || status=""
+    [[ "$status" == "STATE_HEALTHY" ]] && break
+    if (( waited >= STACKIT_SKE_HEALTHY_TIMEOUT_SECONDS )); then
+        echo "ERROR: cluster not healthy after ${waited}s (last status: ${status:-unknown})." >&2
+        exit 1
+    fi
+    echo "  status=${status:-unknown} (waiting...)" >&2
+    sleep "$STACKIT_SKE_HEALTHY_RETRY_SECONDS"
+    waited=$(( waited + STACKIT_SKE_HEALTHY_RETRY_SECONDS ))
+done
 
 echo "Creating/updating kubeconfig at: $STACKIT_SKE_KUBECONFIG_PATH" >&2
 

@@ -178,6 +178,8 @@ DO $$
 BEGIN
   IF to_regprocedure('geo.rebuild_imported_ancestors()') IS NOT NULL THEN
     PERFORM geo.rebuild_imported_ancestors();
+    -- Tiles served during the import were incomplete; a new ETag makes browsers fetch them again.
+    UPDATE geo.boundary_version SET version = version + 1;
   END IF;
 END $$;
 SQL

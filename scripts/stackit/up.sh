@@ -97,7 +97,8 @@ KUBE_OBJECT_STORAGE_SECRET_NAME="${KUBE_OBJECT_STORAGE_SECRET_NAME:-object-stora
 
 # Ingress controller provisioning (to make the UI reachable without manual steps).
 STACKIT_INSTALL_INGRESS_NGINX="${STACKIT_INSTALL_INGRESS_NGINX:-true}"
-STACKIT_INGRESS_NGINX_VERSION="${STACKIT_INGRESS_NGINX_VERSION:-v1.10.1}"
+# The last releases; the project is archived, so plan a replacement.
+STACKIT_INGRESS_NGINX_VERSION="${STACKIT_INGRESS_NGINX_VERSION:-v1.15.1}"
 STACKIT_INGRESS_NGINX_MANIFEST_URL="${STACKIT_INGRESS_NGINX_MANIFEST_URL:-https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-${STACKIT_INGRESS_NGINX_VERSION}/deploy/static/provider/cloud/deploy.yaml}"
 INGRESS_NGINX_NAMESPACE="${INGRESS_NGINX_NAMESPACE:-ingress-nginx}"
 INGRESS_NGINX_SERVICE_NAME="${INGRESS_NGINX_SERVICE_NAME:-ingress-nginx-controller}"
@@ -893,8 +894,8 @@ SQL
           echo "ERROR: Could not enable PostGIS extensions (rc=$rc)." >&2
           echo "Common causes:" >&2
           echo "  - Connected user is not the database owner" >&2
-          echo "  - Managed service forbids PostGIS (often manifests as: 'Must be superuser to create this extension')" >&2
-          echo "Note: STACKIT marketing/docs for 'PostgreSQL' may differ from 'PostgresFlex' capabilities." >&2
+          echo "  - Managed service forbids PostGIS (often manifests as: Must be superuser to create this extension)" >&2
+          echo "Note: STACKIT marketing/docs for PostgreSQL may differ from PostgresFlex capabilities." >&2
           if [ "${REQUIRE_POSTGIS}" = "true" ]; then
             echo "Mapster requires PostGIS; aborting." >&2
             exit 11

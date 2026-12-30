@@ -169,6 +169,9 @@ Defaults to be aware of:
 `/api/admin`, `/api/ingest` and `/api/actuator` are not reachable through the ingress, because there is no HTTPS yet. Use a tunnel, after the import job has finished:
 
 ```sh
+# run from mapster-cloud/, in both terminals
+export KUBECONFIG="$PWD/scripts/stackit/kubeconfig.mapster.login"
+
 kubectl -n mapster port-forward svc/api 8090:8080
 
 # in a second terminal
