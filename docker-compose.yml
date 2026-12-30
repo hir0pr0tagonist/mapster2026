@@ -17,6 +17,8 @@ services:
     container_name: api
     environment:
       - SPRING_PROFILES_ACTIVE=default
+      # Admin endpoints stay disabled unless this is set (e.g. in .env).
+      - MAPSTER_ADMIN_TOKEN=${MAPSTER_ADMIN_TOKEN:-}
     depends_on:
       - postgis
     ports:
@@ -30,7 +32,7 @@ services:
     depends_on:
       - postgis
     volumes:
-      - /home/vman/Development/mapster/mapster-cloud/postgis/geodata/gadm_410-levels.gpkg:/data/planet.gpkg
+      - ./postgis/geodata/gadm_410-levels.gpkg:/data/planet.gpkg
     entrypoint: ["/data/upload_geopackage.sh"]
 
   web:

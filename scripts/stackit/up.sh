@@ -10,6 +10,13 @@ require_cmd stackit
 require_cmd kubectl
 require_cmd python3
 
+# Older releases call the deprecated database API and print different JSON.
+stackit_version=$(stackit --version 2>/dev/null | awk '/^Version:/{print $2}')
+if [[ "$(printf '%s\n' 0.80.0 "$stackit_version" | sort -V | head -n1)" != "0.80.0" ]]; then
+  echo "ERROR: STACKIT CLI 0.80.0 or newer is required (found: ${stackit_version:-unknown})." >&2
+  exit 2
+fi
+
 require_env STACKIT_PROJECT_ID
 require_env STACKIT_REGION
 
@@ -21,7 +28,7 @@ STACKIT_SKE_KUBECONFIG_LOGIN="${STACKIT_SKE_KUBECONFIG_LOGIN:-true}"
 
 # Optional: build + push images to the registry before deploying.
 # This does NOT create registry projects or robot credentials (STACKIT CLI does not expose those today).
-STACKIT_BUILD_AND_PUSH_IMAGES="${STACKIT_BUILD_AND_PUSH_IMAGES:-false}"
+STACKIT_BUILD_AND_PUSH_IMAGES="${STACKIT_BUILD_AND_PUSH_IMAGES:-true}"
 
 # Database deployment mode:
 # - managed: use STACKIT PostgresFlex (external managed PostgreSQL)
@@ -50,6 +57,11 @@ STACKIT_PG_CPU="${STACKIT_PG_CPU:-2}"
 STACKIT_PG_RAM="${STACKIT_PG_RAM:-4}"
 STACKIT_PG_STORAGE_SIZE="${STACKIT_PG_STORAGE_SIZE:-20}"
 STACKIT_PG_STORAGE_CLASS="${STACKIT_PG_STORAGE_CLASS:-premium-perf2-stackit}"
+STACKIT_PG_VERSION="${STACKIT_PG_VERSION:-16}"
+# Replica (three nodes) or Single.
+STACKIT_PG_NODE_TYPE="${STACKIT_PG_NODE_TYPE:-Replica}"
+STACKIT_PG_RETENTION_DAYS="${STACKIT_PG_RETENTION_DAYS:-32}"
+STACKIT_PG_BACKUP_SCHEDULE="${STACKIT_PG_BACKUP_SCHEDULE:-0 0 * * *}"
 
 STACKIT_PG_ACL_CIDRS="${STACKIT_PG_ACL_CIDRS:-}"
 MAPSTER_DB_USER="${MAPSTER_DB_USER:-mapster}"
@@ -85,14 +97,21 @@ KUBE_OBJECT_STORAGE_SECRET_NAME="${KUBE_OBJECT_STORAGE_SECRET_NAME:-object-stora
 
 # Ingress controller provisioning (to make the UI reachable without manual steps).
 STACKIT_INSTALL_INGRESS_NGINX="${STACKIT_INSTALL_INGRESS_NGINX:-true}"
-STACKIT_INGRESS_NGINX_VERSION="${STACKIT_INGRESS_NGINX_VERSION:-v1.10.1}"
+# The last releases; the project is archived, so plan a replacement.
+STACKIT_INGRESS_NGINX_VERSION="${STACKIT_INGRESS_NGINX_VERSION:-v1.15.1}"
 STACKIT_INGRESS_NGINX_MANIFEST_URL="${STACKIT_INGRESS_NGINX_MANIFEST_URL:-https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-${STACKIT_INGRESS_NGINX_VERSION}/deploy/static/provider/cloud/deploy.yaml}"
 INGRESS_NGINX_NAMESPACE="${INGRESS_NGINX_NAMESPACE:-ingress-nginx}"
 INGRESS_NGINX_SERVICE_NAME="${INGRESS_NGINX_SERVICE_NAME:-ingress-nginx-controller}"
 
 # If set, the Ingress host will be set to this value.
 # If empty, we remove the host to make the Ingress catch-all (reachable via LB address directly).
-MAPSTER_INGRESS_HOST="${MAPSTER_INGRESS_HOST:-}"
+# If set, the site is served over HTTPS under this name (see https.sh); otherwise on the bare address.
+# Host, aliases and reserved IP are remembered in state.json.
+MAPSTER_INGRESS_HOST="${MAPSTER_INGRESS_HOST:-$(state_get ingressHost 2>/dev/null || true)}"
+MAPSTER_INGRESS_ALIASES="${MAPSTER_INGRESS_ALIASES:-$(state_get ingressAliases 2>/dev/null || true)}"
+MAPSTER_TLS_ISSUER="${MAPSTER_TLS_ISSUER:-letsencrypt-prod}"
+STACKIT_INGRESS_IP="${STACKIT_INGRESS_IP:-$(state_get ingressIp 2>/dev/null || true)}"
+if [[ -n "$STACKIT_INGRESS_IP" ]]; then state_write ingressIp '"'"$STACKIT_INGRESS_IP"'"'; fi
 
 if [[ "$STACKIT_BUILD_AND_PUSH_IMAGES" == "true" ]]; then
   require_cmd docker
@@ -107,6 +126,7 @@ if [[ "$STACKIT_BUILD_AND_PUSH_IMAGES" == "true" ]]; then
   if [[ -z "$registry_password" ]]; then registry_password=$(state_get registryPassword 2>/dev/null || true); fi
   if [[ -z "$registry_server" || -z "$registry_username" || -z "$registry_password" ]]; then
     echo "STACKIT_BUILD_AND_PUSH_IMAGES=true requires REGISTRY_SERVER/REGISTRY_USERNAME/REGISTRY_PASSWORD (or existing values in state.json)." >&2
+    echo "To deploy the images already in the registry, set STACKIT_BUILD_AND_PUSH_IMAGES=false." >&2
     exit 2
   fi
 
@@ -216,7 +236,28 @@ fi
 
 if [[ "$STACKIT_INSTALL_INGRESS_NGINX" == "true" ]]; then
   echo "==> Step 1b: Ensuring ingress-nginx controller + LoadBalancer..." >&2
-  kubectl apply -f "$STACKIT_INGRESS_NGINX_MANIFEST_URL" >/dev/null
+  if [[ -z "$STACKIT_INGRESS_IP" ]]; then
+    kubectl apply -f "$STACKIT_INGRESS_NGINX_MANIFEST_URL" >/dev/null
+  else
+    # The reserved IP must be on the Service from the start, or a rebuilt cluster gets a new one.
+    ingress_dir=$(mktemp -d)
+    curl -fsSL "$STACKIT_INGRESS_NGINX_MANIFEST_URL" -o "$ingress_dir/ingress-nginx.yaml"
+    cat > "$ingress_dir/kustomization.yaml" <<EOF
+resources:
+  - ingress-nginx.yaml
+patches:
+  - patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: ingress-nginx-controller
+        namespace: ingress-nginx
+        annotations:
+          lb.stackit.cloud/external-address: "$STACKIT_INGRESS_IP"
+EOF
+    kubectl apply -k "$ingress_dir" >/dev/null
+    rm -rf "$ingress_dir"
+  fi
 
   # Wait for controller deployment.
   kubectl -n "$INGRESS_NGINX_NAMESPACE" rollout status deployment/ingress-nginx-controller --timeout=10m
@@ -259,10 +300,14 @@ if [[ "${STACKIT_DB_MODE,,}" == "managed" ]]; then
 if instance_id=$(state_get postgresInstanceId 2>/dev/null); then
   echo "Using existing instance from state: $instance_id" >&2
 else
+  if [[ -z "$STACKIT_PG_ACL_CIDRS" && -n "$STACKIT_SKE_CLUSTER_NAME" ]]; then
+    # Addresses the cluster's nodes use for outbound traffic.
+    cluster_json=$(stackit_json ske cluster describe "$STACKIT_SKE_CLUSTER_NAME" 2>/dev/null || true)
+    STACKIT_PG_ACL_CIDRS=$(python3 -c 'import json,sys; print(",".join(json.load(sys.stdin)["status"]["egressAddressRanges"]))' <<<"$cluster_json" 2>/dev/null || true)
+  fi
   if [[ -z "$STACKIT_PG_ACL_CIDRS" ]]; then
-    echo "WARN: STACKIT_PG_ACL_CIDRS not set; defaulting PostgresFlex ACLs to 0.0.0.0/0 (NOT recommended for production)." >&2
-    echo "Set STACKIT_PG_ACL_CIDRS to your cluster/NAT egress CIDR(s) to restrict access." >&2
-    STACKIT_PG_ACL_CIDRS="0.0.0.0/0"
+    echo "ERROR: set STACKIT_PG_ACL_CIDRS to your cluster's egress CIDR(s); the database is not opened to all addresses by default." >&2
+    exit 2
   fi
 
   # Convert comma-separated CIDRs to repeated --acl flags
@@ -274,10 +319,25 @@ else
     acl_args+=("--acl" "$c_trimmed")
   done
 
+  flavors_json=$(stackit_json postgresflex flavor list)
+  flavor_id=$(python3 - "$flavors_json" "$STACKIT_PG_CPU" "$STACKIT_PG_RAM" "$STACKIT_PG_NODE_TYPE" <<'PY'
+import json, sys
+flavors, cpu, ram, node_type = json.loads(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4].lower()
+print(next((f['id'] for f in flavors
+            if f['cpu'] == cpu and f['memory'] == ram and f['nodeType'].lower() == node_type), ''))
+PY
+)
+  if [[ -z "$flavor_id" ]]; then
+    echo "ERROR: no PostgresFlex flavor with $STACKIT_PG_CPU CPU, $STACKIT_PG_RAM GB RAM, type $STACKIT_PG_NODE_TYPE (see: stackit postgresflex flavor list)." >&2
+    exit 2
+  fi
+
   create_json=$(stackit_json postgresflex instance create \
     --name "$STACKIT_PG_NAME" \
-    --cpu "$STACKIT_PG_CPU" \
-    --ram "$STACKIT_PG_RAM" \
+    --flavor-id "$flavor_id" \
+    --version "$STACKIT_PG_VERSION" \
+    --retention-days "$STACKIT_PG_RETENTION_DAYS" \
+    --backup-schedule "$STACKIT_PG_BACKUP_SCHEDULE" \
     --storage-size "$STACKIT_PG_STORAGE_SIZE" \
     --storage-class "$STACKIT_PG_STORAGE_CLASS" \
     "${acl_args[@]}")
@@ -312,14 +372,18 @@ while true; do
   status=$(python3 - "$describe_json" <<'PY'
 import json, sys
 doc = json.loads(sys.argv[1])
-print(doc.get('status') or '')
+print(doc.get('state') or '')
 PY
 )
 
-  # Observed statuses: "Progressing" while provisioning.
+  # API v3 states: PENDING, PROGRESSING, READY, FAILURE, UNKNOWN, TERMINATING.
   case "${status,,}" in
-    available|ready|running|active)
+    ready)
       break
+      ;;
+    failure)
+      echo "ERROR: PostgresFlex instance $instance_id reports FAILURE." >&2
+      exit 1
       ;;
     "")
       ;;
@@ -383,9 +447,10 @@ else
     echo "$err" >&2
     exit 1
   done
+  # Saved first: the password cannot be retrieved again.
+  state_write postgresUserCreateResponse "$user_json"
   user_id=$(json_find_first_string "$user_json" id userId user_id)
   state_write postgresUserId '"'"$user_id"'"'
-  state_write postgresUserCreateResponse "$user_json"
 fi
 
 echo "" >&2
@@ -856,8 +921,8 @@ SQL
           echo "ERROR: Could not enable PostGIS extensions (rc=$rc)." >&2
           echo "Common causes:" >&2
           echo "  - Connected user is not the database owner" >&2
-          echo "  - Managed service forbids PostGIS (often manifests as: 'Must be superuser to create this extension')" >&2
-          echo "Note: STACKIT marketing/docs for 'PostgreSQL' may differ from 'PostgresFlex' capabilities." >&2
+          echo "  - Managed service forbids PostGIS (often manifests as: Must be superuser to create this extension)" >&2
+          echo "Note: STACKIT marketing/docs for PostgreSQL may differ from PostgresFlex capabilities." >&2
           if [ "${REQUIRE_POSTGIS}" = "true" ]; then
             echo "Mapster requires PostGIS; aborting." >&2
             exit 11
@@ -903,18 +968,30 @@ fi
 echo "" >&2
 echo "==> Step 6: Deploy Mapster workloads (API, Web, Jobs, Ingress)" >&2
 echo "" >&2
-kubectl apply -k "$STACKIT_OVERLAY_PATH"
+# Token for the import and ingest endpoints; kept across redeploys.
+if ! kubectl -n "$KUBE_NAMESPACE" get secret mapster-admin >/dev/null 2>&1; then
+  python3 -c 'import secrets; print(secrets.token_hex(32), end="")' |
+    kubectl -n "$KUBE_NAMESPACE" create secret generic mapster-admin --from-file=token=/dev/stdin
+fi
 
-# Patch the app ingress host based on MAPSTER_INGRESS_HOST.
-# If unset, remove the host field to make the rule catch-all (so the LB address works directly).
-if kubectl -n "$KUBE_NAMESPACE" get ingress mapster >/dev/null 2>&1; then
-  if [[ -z "$MAPSTER_INGRESS_HOST" ]]; then
-    set +e
-    kubectl -n "$KUBE_NAMESPACE" patch ingress mapster --type=json -p='[{"op":"remove","path":"/spec/rules/0/host"}]' >/dev/null 2>&1
-    set -e
-  else
-    kubectl -n "$KUBE_NAMESPACE" patch ingress mapster --type=json -p='[{"op":"replace","path":"/spec/rules/0/host","value":"'"$MAPSTER_INGRESS_HOST"'"}]' >/dev/null
-  fi
+# Jobs cannot be updated in place; the import itself skips boundaries that are already loaded.
+if [[ -z "$(kubectl -n "$KUBE_NAMESPACE" get job import-admin-areas -o jsonpath='{.status.active}' 2>/dev/null)" ]]; then
+  kubectl -n "$KUBE_NAMESPACE" delete job import-admin-areas --ignore-not-found
+fi
+
+kubectl create -k "$STACKIT_OVERLAY_PATH" --dry-run=client -o json |
+  python3 "$SCRIPT_DIR/ingress_hosts.py" "$MAPSTER_INGRESS_HOST" "$MAPSTER_INGRESS_ALIASES" \
+    "${MAPSTER_INGRESS_HOST:+$MAPSTER_TLS_ISSUER}" |
+  kubectl apply -f -
+
+# An unchanged version tag would otherwise leave the old pods running.
+if [[ "$STACKIT_BUILD_AND_PUSH_IMAGES" == "true" ]]; then
+  kubectl -n "$KUBE_NAMESPACE" rollout restart deployment/api deployment/web
+fi
+
+if [[ -n "$MAPSTER_INGRESS_HOST" ]]; then
+  export MAPSTER_INGRESS_HOST MAPSTER_INGRESS_ALIASES MAPSTER_TLS_ISSUER KUBE_NAMESPACE STACKIT_OVERLAY_PATH
+  "$SCRIPT_DIR/https.sh"
 fi
 
 if [[ "$STACKIT_INSTALL_INGRESS_NGINX" == "true" ]]; then
@@ -924,7 +1001,7 @@ if [[ "$STACKIT_INSTALL_INGRESS_NGINX" == "true" ]]; then
   if [[ -n "$addr" ]]; then
     echo "Ingress address: $addr" >&2
     if [[ -n "$MAPSTER_INGRESS_HOST" ]]; then
-      echo "UI URL (requires DNS for host): http://$MAPSTER_INGRESS_HOST/" >&2
+      echo "UI URL: https://$MAPSTER_INGRESS_HOST/" >&2
     else
       echo "UI URL: http://$addr/" >&2
     fi
@@ -934,7 +1011,7 @@ fi
 echo "" >&2
 echo "==> Next checks (optional)" >&2
 echo "  - Watch import: kubectl -n $KUBE_NAMESPACE logs -f job/import-admin-areas" >&2
-echo "  - Watch seed:   kubectl -n $KUBE_NAMESPACE logs -f job/seed-demo-shading" >&2
+echo "  - Demo prices (after the import has finished): scripts/stackit/seed_demo_data.sh" >&2
 echo "" >&2
 
 if [[ "${STACKIT_DB_MODE,,}" == "managed" ]]; then

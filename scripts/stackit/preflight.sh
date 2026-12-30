@@ -51,7 +51,7 @@ if [[ "$rc" -ne 0 ]]; then
 fi
 
 echo "[3/4] Listing machine types within cap (${STACKIT_SKE_MAX_CPU} vCPU / ${STACKIT_SKE_MAX_RAM_GB}GB)..." >&2
-opts_json=$(stackit_json ske options --machine-types)
+opts_json=$(stackit_json ske options machine-types)
 python3 - "$opts_json" <<'PY'
 import json, os, sys
 

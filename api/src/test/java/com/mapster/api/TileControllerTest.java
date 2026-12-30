@@ -46,7 +46,7 @@ class TileControllerTest {
     @Test
     void returns304WhenIfNoneMatchMatches() throws Exception {
         // z=6 => depth=0 per controller mapping
-        String etag = "W/\"z=6&x=33&y=20&depth=0\"";
+        String etag = "W/\"z=6&x=33&y=20&depth=0&v=3.0\"";
 
         mockMvc.perform(get("/tiles/6/33/20.mvt").header("If-None-Match", etag))
                 .andExpect(status().isNotModified())
@@ -64,7 +64,7 @@ class TileControllerTest {
             "12,5"
         })
         void etagDepthMatchesZoomMapping(int z, int expectedDepth) throws Exception {
-        String etag = String.format("W/\"z=%d&x=33&y=20&depth=%d\"", z, expectedDepth);
+        String etag = String.format("W/\"z=%d&x=33&y=20&depth=%d&v=3.0\"", z, expectedDepth);
 
         mockMvc.perform(get(String.format("/tiles/%d/33/20.mvt", z)).header("If-None-Match", etag))
             .andExpect(status().isNotModified())
@@ -80,7 +80,7 @@ class TileControllerTest {
             "7,1",
             "12,5"
         })
-        void tileSqlContainsDepthClampingLogic(int z, int expectedRequestedDepth) throws Exception {
+        void tileSqlDrawsDeepestSuitableAreaPerPlace(int z, int expectedRequestedDepth) throws Exception {
         when(jdbcTemplate.queryForObject(anyString(), eq(byte[].class), any(), any(), any()))
             .thenReturn(new byte[] { 0x1 });
 
@@ -91,12 +91,10 @@ class TileControllerTest {
         verify(jdbcTemplate, times(1)).queryForObject(sqlCaptor.capture(), eq(byte[].class), any(), any(), any());
 
         String sql = sqlCaptor.getValue();
-        // SQL computes per-feature depth and clamps requested depth to what's available in the tile.
-        assertThat(sql).contains("CASE");
-        assertThat(sql).contains("WHEN a.name_5 IS NOT NULL THEN 5");
         assertThat(sql).contains("AS a_depth");
-        assertThat(sql).contains("SELECT LEAST(");
-        assertThat(sql).contains("SELECT LEAST(" + expectedRequestedDepth + ",");
+        assertThat(sql).contains("c.a_depth = " + expectedRequestedDepth);
+        assertThat(sql).contains("OR NOT EXISTS (SELECT 1 FROM geo.admin_area_ancestors h");
+        assertThat(sql).contains("h.area_depth <= " + expectedRequestedDepth + ")");
 
         // Ensure tiles expose a stable join key for client-side metric correlation.
         assertThat(sql).contains("geo.area_key(");

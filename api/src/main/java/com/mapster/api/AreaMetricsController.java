@@ -284,7 +284,8 @@ public class AreaMetricsController {
 
         sql.append("areas AS ( ");
         sql.append("  SELECT DISTINCT ON (a.area_key) a.area_key, a.depth ");
-        sql.append("  FROM geo.admin_areas a, env ");
+        sql.append("  FROM (SELECT area_key, depth, geom FROM geo.admin_areas ");
+        sql.append("        UNION ALL SELECT area_key, depth, geom FROM geo.imported_area) a, env ");
         sql.append("  WHERE a.geom && env.e ");
         sql.append("    AND ST_Intersects(a.geom, env.e) ");
         if (effectiveDepth != null) {

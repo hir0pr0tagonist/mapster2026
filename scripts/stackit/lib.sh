@@ -49,15 +49,15 @@ PY
 
   local venv_dir="$SCRIPT_DIR/.venv-${module}"
   local venv_py="$venv_dir/bin/python"
-  local venv_pip="$venv_dir/bin/pip"
 
-  if [[ ! -x "$venv_py" ]]; then
+  # A venv stops working when the system Python is upgraded.
+  if ! "$venv_py" -m pip --version >/dev/null 2>&1; then
     echo "Creating venv for Python module '${module}' at: $venv_dir" >&2
-    python3 -m venv "$venv_dir"
+    python3 -m venv --clear "$venv_dir"
   fi
 
   echo "Installing Python module '${module}' into venv..." >&2
-  "$venv_pip" install -q "${module}"
+  "$venv_py" -m pip install -q "${module}"
 
   if ! "$venv_py" - <<PY >/dev/null 2>&1
 import ${module}
@@ -191,7 +191,7 @@ def walk(obj):
         for k, v in obj.items():
             if found is not None:
                 return
-            if isinstance(v, str) and k in keys and v:
+            if isinstance(v, (str, int)) and not isinstance(v, bool) and k in keys and v != "":
                 found = v
                 return
             walk(v)
