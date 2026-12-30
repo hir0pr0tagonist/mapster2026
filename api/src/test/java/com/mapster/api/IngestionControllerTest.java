@@ -12,12 +12,13 @@ import org.springframework.test.web.servlet.MockMvc;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(IngestionController.class)
+@WebMvcTest(value = IngestionController.class, properties = "MAPSTER_ADMIN_TOKEN=test-token")
 class IngestionControllerTest {
 
     @Autowired
@@ -36,12 +37,20 @@ class IngestionControllerTest {
     private AggregationService aggregationService;
 
     @Test
+    void ingestRejectsRequestsWithoutToken() throws Exception {
+        mockMvc.perform(post("/ingest/raw").contentType(MediaType.APPLICATION_JSON).content("{}"))
+            .andExpect(status().isUnauthorized());
+        verifyNoInteractions(jdbcTemplate);
+    }
+
+    @Test
     void ingestRawInsertsIntoFactsRaw() throws Exception {
         when(jdbcTemplate.queryForObject(contains("INSERT INTO facts_raw.raw_record"), eq(Long.class), any(), any(), any()))
             .thenReturn(123L);
 
         mockMvc.perform(
                 post("/ingest/raw")
+                    .header("X-Admin-Token", "test-token")
                     .param("sourceSystem", "test")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("{\"hello\":\"world\"}")
@@ -75,6 +84,7 @@ class IngestionControllerTest {
 
         mockMvc.perform(
                 post("/ingest/observation")
+                    .header("X-Admin-Token", "test-token")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(body)
             )

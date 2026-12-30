@@ -16,7 +16,7 @@ spec:
       containers:
         - name: web
           image: mapster-cloud-web:latest
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Always
           ports:
             - containerPort: 80
               name: http

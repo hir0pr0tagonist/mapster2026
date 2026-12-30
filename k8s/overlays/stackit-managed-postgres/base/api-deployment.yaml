@@ -32,6 +32,12 @@ spec:
               cpu: "1000m"
               memory: "1Gi"
           env:
+            - name: MAPSTER_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: mapster-admin
+                  key: token
+                  optional: true
             - name: SPRING_DATASOURCE_URL
               valueFrom:
                 secretKeyRef:

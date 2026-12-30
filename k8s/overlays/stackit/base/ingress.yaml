@@ -10,6 +10,28 @@ spec:
     - host: mapster.local
       http:
         paths:
+          # Not public while there is no HTTPS (the web pod answers 404); use kubectl port-forward.
+          - path: /api/admin
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 80
+          - path: /api/ingest
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 80
+          - path: /api/actuator
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 80
           - path: /api
             pathType: Prefix
             backend:

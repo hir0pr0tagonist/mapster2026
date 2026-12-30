@@ -24,8 +24,17 @@ if [[ ! -f "$GPKG_PATH" ]]; then
   exit 1
 fi
 
+# The view is only created once every layer has loaded.
+imported=$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 \
+  -Atc "SELECT to_regclass('geo.admin_areas') IS NOT NULL")
+if [[ "$imported" == "t" && "${FORCE_IMPORT:-false}" != "true" ]]; then
+  echo "Boundaries are already imported. Set FORCE_IMPORT=true to reload them."
+  exit 0
+fi
+
 echo "Dropping existing admin_areas table (if any) to avoid duplicate imports..."
 psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 \
+  -c "DROP VIEW IF EXISTS geo.admin_areas;" \
   -c "DROP TABLE IF EXISTS admin_areas;"
 
 # Import layers explicitly, once each.
@@ -70,7 +79,7 @@ done
 
 echo "Creating geo helper schema/view and rebuilding ancestor closure table..."
 
-psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 --single-transaction -f - <<'SQL'
 CREATE SCHEMA IF NOT EXISTS geo;
 
 -- Stable key helpers (kept here so the import job can work even before the API runs migrations).

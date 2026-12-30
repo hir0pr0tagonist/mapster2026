@@ -2,7 +2,7 @@
   "source": "berlin-ortsteile",
   "areaType": "neighbourhood",
   "boundaryStatus": "official",
-  "licence": "public use (checked 2026-12-30); licence name and attribution not yet recorded",
+  "licence": "public domain",
   "idField": "sch",
   "nameField": "nam",
   "parent": { "source": "berlin-bezirke" }

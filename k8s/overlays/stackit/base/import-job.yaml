@@ -29,7 +29,7 @@ spec:
       containers:
         - name: import
           image: mapster-cloud-import:latest
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Always
           command:
             - bash
             - -lc

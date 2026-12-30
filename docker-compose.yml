@@ -32,7 +32,7 @@ services:
     depends_on:
       - postgis
     volumes:
-      - /home/vman/Development/mapster/mapster-cloud/postgis/geodata/gadm_410-levels.gpkg:/data/planet.gpkg
+      - ./postgis/geodata/gadm_410-levels.gpkg:/data/planet.gpkg
     entrypoint: ["/data/upload_geopackage.sh"]
 
   web:

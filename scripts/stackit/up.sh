@@ -21,7 +21,7 @@ STACKIT_SKE_KUBECONFIG_LOGIN="${STACKIT_SKE_KUBECONFIG_LOGIN:-true}"
 
 # Optional: build + push images to the registry before deploying.
 # This does NOT create registry projects or robot credentials (STACKIT CLI does not expose those today).
-STACKIT_BUILD_AND_PUSH_IMAGES="${STACKIT_BUILD_AND_PUSH_IMAGES:-false}"
+STACKIT_BUILD_AND_PUSH_IMAGES="${STACKIT_BUILD_AND_PUSH_IMAGES:-true}"
 
 # Database deployment mode:
 # - managed: use STACKIT PostgresFlex (external managed PostgreSQL)
@@ -107,6 +107,7 @@ if [[ "$STACKIT_BUILD_AND_PUSH_IMAGES" == "true" ]]; then
   if [[ -z "$registry_password" ]]; then registry_password=$(state_get registryPassword 2>/dev/null || true); fi
   if [[ -z "$registry_server" || -z "$registry_username" || -z "$registry_password" ]]; then
     echo "STACKIT_BUILD_AND_PUSH_IMAGES=true requires REGISTRY_SERVER/REGISTRY_USERNAME/REGISTRY_PASSWORD (or existing values in state.json)." >&2
+    echo "To deploy the images already in the registry, set STACKIT_BUILD_AND_PUSH_IMAGES=false." >&2
     exit 2
   fi
 
@@ -259,10 +260,14 @@ if [[ "${STACKIT_DB_MODE,,}" == "managed" ]]; then
 if instance_id=$(state_get postgresInstanceId 2>/dev/null); then
   echo "Using existing instance from state: $instance_id" >&2
 else
+  if [[ -z "$STACKIT_PG_ACL_CIDRS" && -n "$STACKIT_SKE_CLUSTER_NAME" ]]; then
+    # Addresses the cluster's nodes use for outbound traffic.
+    cluster_json=$(stackit_json ske cluster describe "$STACKIT_SKE_CLUSTER_NAME" 2>/dev/null || true)
+    STACKIT_PG_ACL_CIDRS=$(python3 -c 'import json,sys; print(",".join(json.load(sys.stdin)["status"]["egressAddressRanges"]))' <<<"$cluster_json" 2>/dev/null || true)
+  fi
   if [[ -z "$STACKIT_PG_ACL_CIDRS" ]]; then
-    echo "WARN: STACKIT_PG_ACL_CIDRS not set; defaulting PostgresFlex ACLs to 0.0.0.0/0 (NOT recommended for production)." >&2
-    echo "Set STACKIT_PG_ACL_CIDRS to your cluster/NAT egress CIDR(s) to restrict access." >&2
-    STACKIT_PG_ACL_CIDRS="0.0.0.0/0"
+    echo "ERROR: set STACKIT_PG_ACL_CIDRS to your cluster's egress CIDR(s); the database is not opened to all addresses by default." >&2
+    exit 2
   fi
 
   # Convert comma-separated CIDRs to repeated --acl flags
@@ -903,7 +908,23 @@ fi
 echo "" >&2
 echo "==> Step 6: Deploy Mapster workloads (API, Web, Jobs, Ingress)" >&2
 echo "" >&2
+# Token for the import and ingest endpoints; kept across redeploys.
+if ! kubectl -n "$KUBE_NAMESPACE" get secret mapster-admin >/dev/null 2>&1; then
+  python3 -c 'import secrets; print(secrets.token_hex(32), end="")' |
+    kubectl -n "$KUBE_NAMESPACE" create secret generic mapster-admin --from-file=token=/dev/stdin
+fi
+
+# Jobs cannot be updated in place; the import itself skips boundaries that are already loaded.
+if [[ -z "$(kubectl -n "$KUBE_NAMESPACE" get job import-admin-areas -o jsonpath='{.status.active}' 2>/dev/null)" ]]; then
+  kubectl -n "$KUBE_NAMESPACE" delete job import-admin-areas --ignore-not-found
+fi
+
 kubectl apply -k "$STACKIT_OVERLAY_PATH"
+
+# An unchanged version tag would otherwise leave the old pods running.
+if [[ "$STACKIT_BUILD_AND_PUSH_IMAGES" == "true" ]]; then
+  kubectl -n "$KUBE_NAMESPACE" rollout restart deployment/api deployment/web
+fi
 
 # Patch the app ingress host based on MAPSTER_INGRESS_HOST.
 # If unset, remove the host field to make the rule catch-all (so the LB address works directly).
@@ -934,7 +955,7 @@ fi
 echo "" >&2
 echo "==> Next checks (optional)" >&2
 echo "  - Watch import: kubectl -n $KUBE_NAMESPACE logs -f job/import-admin-areas" >&2
-echo "  - Watch seed:   kubectl -n $KUBE_NAMESPACE logs -f job/seed-demo-shading" >&2
+echo "  - Demo prices (after the import has finished): scripts/stackit/seed_demo_data.sh" >&2
 echo "" >&2
 
 if [[ "${STACKIT_DB_MODE,,}" == "managed" ]]; then

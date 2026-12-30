@@ -9,20 +9,18 @@ resources:
   - base/web-service.yaml
   - base/ingress.yaml
   - base/import-job.yaml
-  - base/seed-demo-shading-configmap.yaml
-  - base/seed-demo-shading-job.yaml
 
 # Keep image overrides aligned with the regular STACKIT overlay.
 images:
   - name: mapster-cloud-api
     newName: registry.onstackit.cloud/mapster/mapster-cloud-api
-    newTag: 0.1.1
+    newTag: 0.2.0
   - name: mapster-cloud-web
     newName: registry.onstackit.cloud/mapster/mapster-cloud-web
-    newTag: 0.1.0
+    newTag: 0.2.0
   - name: mapster-cloud-import
     newName: registry.onstackit.cloud/mapster/mapster-cloud-import
-    newTag: 0.1.0
+    newTag: 0.2.0
 
 patches:
   # Download GPKG from object storage.
@@ -39,7 +37,6 @@ patches:
   # Managed Postgres-specific patches.
   - path: patches/api-use-managed-db-secret.yaml
   - path: patches/import-use-managed-db-secret.yaml
-  - path: patches/seed-use-managed-db-secret.yaml
 
   # Replace the ingress host (base uses mapster.local).
   - target:

@@ -22,13 +22,13 @@ resources:
 images:
   - name: mapster-cloud-api
     newName: registry.onstackit.cloud/mapster/mapster-cloud-api
-    newTag: 0.1.1
+    newTag: 0.2.0
   - name: mapster-cloud-web
     newName: registry.onstackit.cloud/mapster/mapster-cloud-web
-    newTag: 0.1.0
+    newTag: 0.2.0
   - name: mapster-cloud-import
     newName: registry.onstackit.cloud/mapster/mapster-cloud-import
-    newTag: 0.1.0
+    newTag: 0.2.0
 
 patchesStrategicMerge:
   - import-job-s3-patch.yaml

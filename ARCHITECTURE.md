@@ -133,7 +133,7 @@ Controller mappings intentionally do not hardcode `/api` (e.g. `/tiles/...`, `/o
 **Import behavior**
 
 - Imports administrative boundary layers from a GeoPackage (GPKG) into `admin_areas`.
-- Drops/refreshes data to avoid duplication across runs.
+- Skips if the boundaries are already loaded; `FORCE_IMPORT=true` reloads them.
 - Imports layers deterministically to avoid repeated ADM_0 rows.
 
 After importing `admin_areas`, the import script also rebuilds `geo.admin_area_ancestors` and creates `geo.admin_areas` (a convenience view with computed `area_key` and `depth`).
@@ -230,7 +230,7 @@ On some storage backends, mounting the PV directly at `/var/lib/postgresql/data`
 - Tiles, `/area-metrics-values` and point assignment include imported areas. `/area-metrics` and `/overlays` do not yet.
 - Each publish raises `geo.boundary_version`, which is part of the tile ETag.
 
-**Import API** (header `X-Admin-Token`; disabled unless `MAPSTER_ADMIN_TOKEN` is set):
+**Import API** (header `X-Admin-Token`, also required by `/api/ingest`; both are disabled unless `MAPSTER_ADMIN_TOKEN` is set):
 
 | Request | Effect |
 |---|---|

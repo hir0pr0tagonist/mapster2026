@@ -156,6 +156,28 @@ This will:
 3) Create/update a Kubernetes Secret (`db-secret`) with connection info.
 4) Deploy Mapster using the managed-db overlay: `k8s/overlays/stackit-managed-postgres`.
 
+Defaults to be aware of:
+
+- Images are built and pushed on every run (needs registry credentials). Set `STACKIT_BUILD_AND_PUSH_IMAGES=false` to deploy what is already in the registry.
+- A new database accepts only the cluster's egress addresses. If they cannot be read from SKE, set `STACKIT_PG_ACL_CIDRS`.
+- Boundaries already loaded are not imported again (`FORCE_IMPORT=true` overrides).
+
+## After the first deployment
+
+`/api/admin`, `/api/ingest` and `/api/actuator` are not reachable through the ingress, because there is no HTTPS yet. Use a tunnel, after the import job has finished:
+
+```sh
+kubectl -n mapster port-forward svc/api 8090:8080
+
+# in a second terminal
+export MAPSTER_ADMIN_TOKEN="$(kubectl -n mapster get secret mapster-admin -o jsonpath='{.data.token}' | base64 -d)"
+scripts/import_boundaries.py boundaries/berlin-bezirke.json postgis/import/berlin_bezirke_bezirksgrenzen.geojson --publish --api http://localhost:8090/api
+scripts/import_boundaries.py boundaries/berlin-ortsteile.json postgis/import/berlin_orsteile.geojson --publish --api http://localhost:8090/api
+
+# demo prices (replaces all 'cost' rows)
+scripts/stackit/seed_demo_data.sh
+```
+
 ## Tear everything down
 
 ```sh

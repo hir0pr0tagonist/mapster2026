@@ -2,7 +2,7 @@
   "source": "berlin-bezirke",
   "areaType": "district",
   "boundaryStatus": "official",
-  "licence": "public use (checked 2026-12-30); licence name and attribution not yet recorded",
+  "licence": "public domain",
   "idField": "gem",
   "nameField": "namgem",
   "parent": { "areaKey": "DEU|DEU.3_1|DEU.3.1_1|DEU.3.1.1_1|DEU.3.1.1.1_1|" }

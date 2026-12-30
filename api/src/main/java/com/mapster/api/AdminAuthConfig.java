@@ -12,7 +12,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
-/** Requires the X-Admin-Token header on /admin/**; the endpoints are off while no token is configured. */
+/** Requires the X-Admin-Token header on the write endpoints; they are off while no token is configured. */
 @Configuration
 public class AdminAuthConfig implements WebMvcConfigurer {
     private final byte[] token;
@@ -38,6 +38,6 @@ public class AdminAuthConfig implements WebMvcConfigurer {
                 }
                 return true;
             }
-        }).addPathPatterns("/admin/**");
+        }).addPathPatterns("/admin/**", "/ingest/**");
     }
 }
