@@ -30,18 +30,25 @@ WITH countries AS (
     WHERE ST_Intersects(geom, ST_MakeEnvelope(-10, 35, 50, 71, 4326))
 ),
 leaves AS (
-    SELECT DISTINCT v.area_key FROM geo.admin_areas v JOIN countries USING (gid_0)
-    WHERE NOT EXISTS (
+    SELECT l.area_key FROM geo.admin_area_ancestors l
+    WHERE l.distance = 0
+      AND split_part(l.area_key, '|', 1) IN (SELECT gid_0 FROM countries)
+      AND NOT EXISTS (
         SELECT 1 FROM geo.admin_area_ancestors c
-        WHERE c.ancestor_key = v.area_key AND c.distance > 0
-    )
+        WHERE c.ancestor_key = l.area_key AND c.distance > 0
+      )
 ),
 leaf_price AS (
     -- 250 EUR plus a repeatable offset per level, so neighbouring areas resemble each other
     SELECT l.area_key,
         250 + SUM((abs(hashtext(a.ancestor_key) % 1001) / 500.0 - 1)
-                  * (ARRAY[25, 30, 25, 18, 12, 8])[a.ancestor_depth + 1]) AS price
+                  * CASE i.area_type
+                      WHEN 'district' THEN 18
+                      WHEN 'neighbourhood' THEN 12
+                      ELSE (ARRAY[25, 30, 25, 18, 12, 8])[a.ancestor_depth + 1]
+                    END) AS price
     FROM leaves l JOIN geo.admin_area_ancestors a ON a.area_key = l.area_key
+    LEFT JOIN geo.imported_area i ON i.area_key = a.ancestor_key
     GROUP BY l.area_key
 ),
 leaf_daily AS (

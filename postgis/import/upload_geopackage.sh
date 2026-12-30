@@ -163,6 +163,14 @@ FROM anc;
 
 CREATE INDEX IF NOT EXISTS admin_area_ancestors_ancestor_key_idx
   ON geo.admin_area_ancestors (ancestor_key);
+
+-- Restore the links of imported areas (the function exists once the API has run its migrations).
+DO $$
+BEGIN
+  IF to_regprocedure('geo.rebuild_imported_ancestors()') IS NOT NULL THEN
+    PERFORM geo.rebuild_imported_ancestors();
+  END IF;
+END $$;
 SQL
 
 echo "Import complete."

@@ -58,7 +58,7 @@ For fast “aggregate up” behavior (Option 1: never distribute down), the impo
   - Uses zoom-to-depth mapping (OSM zoom 6..11 → depth 0..5).
   - Draws the deepest area up to that depth for each place, so shallower branches stay visible (see Tile area selection).
   - Includes `area_key` as a property and uses a stable feature id so MapLibre `feature-state` works reliably.
-  - Adds `Cache-Control` and a lightweight weak `ETag` so clients can cache aggressively and get fast `304 Not Modified` responses.
+  - Adds `Cache-Control: no-cache` and a weak `ETag`: clients keep tiles but revalidate them, getting a fast `304 Not Modified` until boundaries are published.
 - `GET /api/overlays`
   - Returns a GeoJSON `FeatureCollection` for a supplied bbox.
   - Uses bbox prefiltering (`geom && envelope`) plus exact intersects, and emits valid GeoJSON Features.
@@ -105,7 +105,7 @@ Controller mappings intentionally do not hardcode `/api` (e.g. `/tiles/...`, `/o
 
 - **gzip** is enabled for large responses, including MVT.
 - **ETag/304** is implemented for both tiles and overlays.
-- **Cache-Control** is set to allow client/proxy caching (tiles are relatively static).
+- **Cache-Control** allows client/proxy caching; vector tiles must be revalidated before reuse.
 
 ### 3. web (Frontend Service)
 - **Type:** Nginx static file server
@@ -220,7 +220,31 @@ On some storage backends, mounting the PV directly at `/var/lib/postgresql/data`
 
 ## Planned: flexible area hierarchy (districts and neighbourhoods)
 
-**Status:** agreed on 2026-12-26. Only step 1 of the order of work is implemented.
+**Status:** agreed on 2026-12-26. Step 1 is implemented, plus a first slice of the area model and import for areas added on top of GADM (see below).
+
+### Implemented first slice: imported areas
+
+- `geo.imported_area` holds areas added below GADM areas (Berlin's Bezirke and Ortsteile). GADM itself is still in `admin_areas`.
+- Keys extend the parent's key with `source:source_id`, giving depths 5 and 6 under Berlin.
+- The area type sets the first zoom level: `district` 9, `neighbourhood` 11.
+- Tiles, `/area-metrics-values` and point assignment include imported areas. `/area-metrics` and `/overlays` do not yet.
+- Each publish raises `geo.boundary_version`, which is part of the tile ETag.
+
+**Import API** (header `X-Admin-Token`; disabled unless `MAPSTER_ADMIN_TOKEN` is set):
+
+| Request | Effect |
+|---|---|
+| `POST /api/admin/boundary-imports` | Stage and check; returns a report |
+| `POST /api/admin/boundary-imports/{id}/publish` | Publish; publishing an older import again rolls back |
+| `DELETE /api/admin/boundaries/{source}` | Remove a source |
+
+File alternative (manifests are in `boundaries/`):
+
+```bash
+scripts/import_boundaries.py boundaries/berlin-bezirke.json <file> --publish
+```
+
+Not yet covered: totals are not rebuilt on publish, areas without data do not inherit their parent's value, and records already stored are not reassigned.
 
 ### Goal
 

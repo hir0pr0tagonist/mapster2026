@@ -1,0 +1,9 @@
+{
+  "source": "berlin-ortsteile",
+  "areaType": "neighbourhood",
+  "boundaryStatus": "official",
+  "licence": "unconfirmed",
+  "idField": "sch",
+  "nameField": "nam",
+  "parent": { "source": "berlin-bezirke" }
+}

@@ -18,6 +18,9 @@ scripts/stackit/kubeconfig.*
 scripts/stackit/.ske-payload.*.json
 scripts/stackit/.tmp-*
 
+# Local secrets
+.env
+
 # Service-account key material (keep out of git)
 **/service_account_key.json
 **/*.pem
