@@ -9,9 +9,11 @@ They are designed to support the “pods are ephemeral” model:
 
 ## Prereqs
 
-- `stackit` CLI installed and authenticated.
+- `stackit` CLI 0.80.0 or newer, installed and authenticated.
 - `kubectl` configured to point at your target cluster.
 - `python3` available locally (used for lightweight JSON parsing).
+
+The managed database is PostgreSQL 16 with three nodes by default; override with `STACKIT_PG_VERSION` and `STACKIT_PG_NODE_TYPE=Single`.
 
 Optional but recommended:
 

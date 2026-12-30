@@ -191,7 +191,7 @@ def walk(obj):
         for k, v in obj.items():
             if found is not None:
                 return
-            if isinstance(v, str) and k in keys and v:
+            if isinstance(v, (str, int)) and not isinstance(v, bool) and k in keys and v != "":
                 found = v
                 return
             walk(v)

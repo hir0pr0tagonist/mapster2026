@@ -10,6 +10,13 @@ require_cmd stackit
 require_cmd kubectl
 require_cmd python3
 
+# Older releases call the deprecated database API and print different JSON.
+stackit_version=$(stackit --version 2>/dev/null | awk '/^Version:/{print $2}')
+if [[ "$(printf '%s\n' 0.80.0 "$stackit_version" | sort -V | head -n1)" != "0.80.0" ]]; then
+  echo "ERROR: STACKIT CLI 0.80.0 or newer is required (found: ${stackit_version:-unknown})." >&2
+  exit 2
+fi
+
 require_env STACKIT_PROJECT_ID
 require_env STACKIT_REGION
 
@@ -50,6 +57,11 @@ STACKIT_PG_CPU="${STACKIT_PG_CPU:-2}"
 STACKIT_PG_RAM="${STACKIT_PG_RAM:-4}"
 STACKIT_PG_STORAGE_SIZE="${STACKIT_PG_STORAGE_SIZE:-20}"
 STACKIT_PG_STORAGE_CLASS="${STACKIT_PG_STORAGE_CLASS:-premium-perf2-stackit}"
+STACKIT_PG_VERSION="${STACKIT_PG_VERSION:-16}"
+# Replica (three nodes) or Single.
+STACKIT_PG_NODE_TYPE="${STACKIT_PG_NODE_TYPE:-Replica}"
+STACKIT_PG_RETENTION_DAYS="${STACKIT_PG_RETENTION_DAYS:-32}"
+STACKIT_PG_BACKUP_SCHEDULE="${STACKIT_PG_BACKUP_SCHEDULE:-0 0 * * *}"
 
 STACKIT_PG_ACL_CIDRS="${STACKIT_PG_ACL_CIDRS:-}"
 MAPSTER_DB_USER="${MAPSTER_DB_USER:-mapster}"
@@ -279,10 +291,25 @@ else
     acl_args+=("--acl" "$c_trimmed")
   done
 
+  flavors_json=$(stackit_json postgresflex flavor list)
+  flavor_id=$(python3 - "$flavors_json" "$STACKIT_PG_CPU" "$STACKIT_PG_RAM" "$STACKIT_PG_NODE_TYPE" <<'PY'
+import json, sys
+flavors, cpu, ram, node_type = json.loads(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4].lower()
+print(next((f['id'] for f in flavors
+            if f['cpu'] == cpu and f['memory'] == ram and f['nodeType'].lower() == node_type), ''))
+PY
+)
+  if [[ -z "$flavor_id" ]]; then
+    echo "ERROR: no PostgresFlex flavor with $STACKIT_PG_CPU CPU, $STACKIT_PG_RAM GB RAM, type $STACKIT_PG_NODE_TYPE (see: stackit postgresflex flavor list)." >&2
+    exit 2
+  fi
+
   create_json=$(stackit_json postgresflex instance create \
     --name "$STACKIT_PG_NAME" \
-    --cpu "$STACKIT_PG_CPU" \
-    --ram "$STACKIT_PG_RAM" \
+    --flavor-id "$flavor_id" \
+    --version "$STACKIT_PG_VERSION" \
+    --retention-days "$STACKIT_PG_RETENTION_DAYS" \
+    --backup-schedule "$STACKIT_PG_BACKUP_SCHEDULE" \
     --storage-size "$STACKIT_PG_STORAGE_SIZE" \
     --storage-class "$STACKIT_PG_STORAGE_CLASS" \
     "${acl_args[@]}")
@@ -317,14 +344,18 @@ while true; do
   status=$(python3 - "$describe_json" <<'PY'
 import json, sys
 doc = json.loads(sys.argv[1])
-print(doc.get('status') or '')
+print(doc.get('state') or '')
 PY
 )
 
-  # Observed statuses: "Progressing" while provisioning.
+  # API v3 states: PENDING, PROGRESSING, READY, FAILURE, UNKNOWN, TERMINATING.
   case "${status,,}" in
-    available|ready|running|active)
+    ready)
       break
+      ;;
+    failure)
+      echo "ERROR: PostgresFlex instance $instance_id reports FAILURE." >&2
+      exit 1
       ;;
     "")
       ;;
@@ -388,9 +419,10 @@ else
     echo "$err" >&2
     exit 1
   done
+  # Saved first: the password cannot be retrieved again.
+  state_write postgresUserCreateResponse "$user_json"
   user_id=$(json_find_first_string "$user_json" id userId user_id)
   state_write postgresUserId '"'"$user_id"'"'
-  state_write postgresUserCreateResponse "$user_json"
 fi
 
 echo "" >&2

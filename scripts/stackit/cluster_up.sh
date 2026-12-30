@@ -113,6 +113,9 @@ def select_machine_type():
         ram = d.get('ram') or d.get('memory') or d.get('memoryGb') or d.get('memory_gb')
         if not name or cpu is None or ram is None:
             continue
+        # The images are built for amd64; GPU machines are needlessly expensive.
+        if d.get('architecture', 'amd64') != 'amd64' or d.get('gpu'):
+            continue
         try:
             cpu_i = int(cpu)
             ram_i = int(ram)
