@@ -164,9 +164,31 @@ Defaults to be aware of:
 - A new database accepts only the cluster's egress addresses. If they cannot be read from SKE, set `STACKIT_PG_ACL_CIDRS`.
 - Boundaries already loaded are not imported again (`FORCE_IMPORT=true` overrides).
 
+## Domain and HTTPS
+
+1. Reserve the load balancer's current address, so that it survives a redeploy:
+
+```sh
+ip=$(kubectl -n ingress-nginx get svc ingress-nginx-controller -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+kubectl -n ingress-nginx annotate svc ingress-nginx-controller "lb.stackit.cloud/external-address=$ip"
+```
+
+2. At the DNS provider, point the domain's `A` record (and `www` as a `CNAME`) to that address.
+3. Once the name resolves, run:
+
+```sh
+MAPSTER_INGRESS_HOST=mapster.info MAPSTER_INGRESS_ALIASES=www.mapster.info scripts/stackit/https.sh
+```
+
+[scripts/stackit/https.sh](scripts/stackit/https.sh) installs cert-manager and requests a Let's Encrypt certificate, which is renewed automatically. Running it accepts the Let's Encrypt subscriber agreement. Use `MAPSTER_TLS_ISSUER=letsencrypt-staging` for trial runs.
+
+The names are remembered in `state.json`, and `up.sh` applies them on later runs. To keep the address on a rebuilt cluster, pass `STACKIT_INGRESS_IP=<address>` to `up.sh` once. With a name set, the site no longer answers on the bare address.
+
+A reserved address stays in the project after the cluster is deleted and may be billed. Release it with `stackit public-ip list` and `stackit public-ip delete`, then remove `ingressIp` from `state.json`.
+
 ## After the first deployment
 
-`/api/admin`, `/api/ingest` and `/api/actuator` are not reachable through the ingress, because there is no HTTPS yet. Use a tunnel, after the import job has finished:
+`/api/admin`, `/api/ingest` and `/api/actuator` are deliberately not reachable through the ingress. Use a tunnel, after the import job has finished:
 
 ```sh
 # run from mapster-cloud/, in both terminals

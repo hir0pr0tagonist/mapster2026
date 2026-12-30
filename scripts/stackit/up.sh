@@ -105,7 +105,13 @@ INGRESS_NGINX_SERVICE_NAME="${INGRESS_NGINX_SERVICE_NAME:-ingress-nginx-controll
 
 # If set, the Ingress host will be set to this value.
 # If empty, we remove the host to make the Ingress catch-all (reachable via LB address directly).
-MAPSTER_INGRESS_HOST="${MAPSTER_INGRESS_HOST:-}"
+# If set, the site is served over HTTPS under this name (see https.sh); otherwise on the bare address.
+# Host, aliases and reserved IP are remembered in state.json.
+MAPSTER_INGRESS_HOST="${MAPSTER_INGRESS_HOST:-$(state_get ingressHost 2>/dev/null || true)}"
+MAPSTER_INGRESS_ALIASES="${MAPSTER_INGRESS_ALIASES:-$(state_get ingressAliases 2>/dev/null || true)}"
+MAPSTER_TLS_ISSUER="${MAPSTER_TLS_ISSUER:-letsencrypt-prod}"
+STACKIT_INGRESS_IP="${STACKIT_INGRESS_IP:-$(state_get ingressIp 2>/dev/null || true)}"
+if [[ -n "$STACKIT_INGRESS_IP" ]]; then state_write ingressIp '"'"$STACKIT_INGRESS_IP"'"'; fi
 
 if [[ "$STACKIT_BUILD_AND_PUSH_IMAGES" == "true" ]]; then
   require_cmd docker
@@ -230,7 +236,28 @@ fi
 
 if [[ "$STACKIT_INSTALL_INGRESS_NGINX" == "true" ]]; then
   echo "==> Step 1b: Ensuring ingress-nginx controller + LoadBalancer..." >&2
-  kubectl apply -f "$STACKIT_INGRESS_NGINX_MANIFEST_URL" >/dev/null
+  if [[ -z "$STACKIT_INGRESS_IP" ]]; then
+    kubectl apply -f "$STACKIT_INGRESS_NGINX_MANIFEST_URL" >/dev/null
+  else
+    # The reserved IP must be on the Service from the start, or a rebuilt cluster gets a new one.
+    ingress_dir=$(mktemp -d)
+    curl -fsSL "$STACKIT_INGRESS_NGINX_MANIFEST_URL" -o "$ingress_dir/ingress-nginx.yaml"
+    cat > "$ingress_dir/kustomization.yaml" <<EOF
+resources:
+  - ingress-nginx.yaml
+patches:
+  - patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: ingress-nginx-controller
+        namespace: ingress-nginx
+        annotations:
+          lb.stackit.cloud/external-address: "$STACKIT_INGRESS_IP"
+EOF
+    kubectl apply -k "$ingress_dir" >/dev/null
+    rm -rf "$ingress_dir"
+  fi
 
   # Wait for controller deployment.
   kubectl -n "$INGRESS_NGINX_NAMESPACE" rollout status deployment/ingress-nginx-controller --timeout=10m
@@ -952,23 +979,19 @@ if [[ -z "$(kubectl -n "$KUBE_NAMESPACE" get job import-admin-areas -o jsonpath=
   kubectl -n "$KUBE_NAMESPACE" delete job import-admin-areas --ignore-not-found
 fi
 
-kubectl apply -k "$STACKIT_OVERLAY_PATH"
+kubectl create -k "$STACKIT_OVERLAY_PATH" --dry-run=client -o json |
+  python3 "$SCRIPT_DIR/ingress_hosts.py" "$MAPSTER_INGRESS_HOST" "$MAPSTER_INGRESS_ALIASES" \
+    "${MAPSTER_INGRESS_HOST:+$MAPSTER_TLS_ISSUER}" |
+  kubectl apply -f -
 
 # An unchanged version tag would otherwise leave the old pods running.
 if [[ "$STACKIT_BUILD_AND_PUSH_IMAGES" == "true" ]]; then
   kubectl -n "$KUBE_NAMESPACE" rollout restart deployment/api deployment/web
 fi
 
-# Patch the app ingress host based on MAPSTER_INGRESS_HOST.
-# If unset, remove the host field to make the rule catch-all (so the LB address works directly).
-if kubectl -n "$KUBE_NAMESPACE" get ingress mapster >/dev/null 2>&1; then
-  if [[ -z "$MAPSTER_INGRESS_HOST" ]]; then
-    set +e
-    kubectl -n "$KUBE_NAMESPACE" patch ingress mapster --type=json -p='[{"op":"remove","path":"/spec/rules/0/host"}]' >/dev/null 2>&1
-    set -e
-  else
-    kubectl -n "$KUBE_NAMESPACE" patch ingress mapster --type=json -p='[{"op":"replace","path":"/spec/rules/0/host","value":"'"$MAPSTER_INGRESS_HOST"'"}]' >/dev/null
-  fi
+if [[ -n "$MAPSTER_INGRESS_HOST" ]]; then
+  export MAPSTER_INGRESS_HOST MAPSTER_INGRESS_ALIASES MAPSTER_TLS_ISSUER KUBE_NAMESPACE STACKIT_OVERLAY_PATH
+  "$SCRIPT_DIR/https.sh"
 fi
 
 if [[ "$STACKIT_INSTALL_INGRESS_NGINX" == "true" ]]; then
@@ -978,7 +1001,7 @@ if [[ "$STACKIT_INSTALL_INGRESS_NGINX" == "true" ]]; then
   if [[ -n "$addr" ]]; then
     echo "Ingress address: $addr" >&2
     if [[ -n "$MAPSTER_INGRESS_HOST" ]]; then
-      echo "UI URL (requires DNS for host): http://$MAPSTER_INGRESS_HOST/" >&2
+      echo "UI URL: https://$MAPSTER_INGRESS_HOST/" >&2
     else
       echo "UI URL: http://$addr/" >&2
     fi
